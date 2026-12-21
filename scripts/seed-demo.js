@@ -24,7 +24,7 @@ const app = createApp({ dbFile: path.join(dataDir, 'bank-of-dad.db'), dataDir })
     if (!r.ok) throw new Error(`${url}: ${data.error}`);
     return data;
   };
-  await call('dad', 'POST', '/api/setup', { familyName: 'The Demo Family', name: 'Dad', username: 'dad', password: 'password123', currency: 'GBP' });
+  await call('dad', 'POST', '/api/setup', { familyName: 'The Demo Family', name: 'Dad', username: 'dad', password: 'password123', currency: 'AUD' });
   const kids = [['Amy', 'amy', '1111'], ['Ben', 'ben', '2222'], ['Cleo', 'cleo', '3333']];
   for (const [name, username, pw] of kids) {
     await call('dad', 'POST', '/api/members', { role: 'child', name, username, password: pw });
@@ -51,8 +51,13 @@ const app = createApp({ dbFile: path.join(dataDir, 'bank-of-dad.db'), dataDir })
     const cat = pick(cats);
     const d = new Date(now.getTime() - Math.floor(rnd() * 330) * 864e5);
     const base = { 'Clothes': 30, 'Tech & games': 18, 'School': 12, 'Entertainment': 10, 'Hobbies & sport': 9, 'Gifts': 12 }[cat] || 5;
-    const amount = Math.round((base * (0.4 + rnd() * 1.4)) * 100) / 100;
-    const e = await call(kid, 'POST', '/api/expenses', { description: pick(items[cat]), amount, category: cat, spent_on: d.toISOString().slice(0, 10) });
+    const amount = Math.round((base * 1.9 * (0.4 + rnd() * 1.4)) * 100) / 100;
+    // A school trip to France in October: claims in euros at a fixed demo rate (no network needed).
+    const abroad = d.getMonth() === 9 && rnd() < 0.6;
+    const e = await call(kid, 'POST', '/api/expenses', {
+      description: pick(items[cat]), category: cat, spent_on: d.toISOString().slice(0, 10),
+      ...(abroad ? { amount: Math.round((amount / 1.65) * 100) / 100, currency: 'EUR', fx_rate: 1.65 } : { amount }),
+    });
     created.push({ ...e, kid, age: (now - d) / 864e5 });
   }
   for (const e of created) {

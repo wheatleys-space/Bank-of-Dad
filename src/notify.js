@@ -69,7 +69,9 @@ function createNotifier({ db, sender, log = console }) {
     const fam = familyOf(e.family_id);
     return sendToUsers(parentsOf(e.family_id), {
       title: `New claim from ${e.child_name}`,
-      body: `${money(e.amount_pence, fam.currency)} · ${e.description}`,
+      body: `${e.currency && e.currency !== fam.currency
+        ? `${money(e.original_amount_pence, e.currency)} (${money(e.amount_pence, fam.currency)})`
+        : money(e.amount_pence, fam.currency)} · ${e.description}`,
       url: '/#/review',
       tag: 'new-claims',
       badge: pendingCount(e.family_id),

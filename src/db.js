@@ -7,7 +7,7 @@ const SCHEMA = `
 CREATE TABLE IF NOT EXISTS families (
   id         INTEGER PRIMARY KEY,
   name       TEXT NOT NULL,
-  currency   TEXT NOT NULL DEFAULT 'GBP',
+  currency   TEXT NOT NULL DEFAULT 'AUD',
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -80,6 +80,16 @@ CREATE TABLE IF NOT EXISTS notify_prefs (
   reminders  INTEGER NOT NULL DEFAULT 1
 );
 
+CREATE TABLE IF NOT EXISTS fx_rates (
+  day        TEXT NOT NULL,
+  base       TEXT NOT NULL,
+  quote      TEXT NOT NULL,
+  rate       REAL NOT NULL,
+  rate_date  TEXT NOT NULL,
+  fetched_at TEXT NOT NULL,
+  PRIMARY KEY (day, base, quote)
+);
+
 CREATE TABLE IF NOT EXISTS app_settings (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -107,6 +117,15 @@ function migrate(db) {
   add('families', 'reminder_hour', 'INTEGER NOT NULL DEFAULT 18');
   add('families', 'reminder_weekday', 'INTEGER NOT NULL DEFAULT 0');
   add('families', 'last_reminder_on', 'TEXT');
+  add('users', 'last_currency', 'TEXT');
+  // Foreign-currency claims: amount_pence stays in the family's home currency; these keep what was actually spent.
+  add('expenses', 'currency', 'TEXT');
+  add('expenses', 'original_amount_pence', 'INTEGER');
+  add('expenses', 'fx_rate', 'REAL');
+  add('expenses', 'fx_date', 'TEXT');
+  add('expenses', 'fx_source', 'TEXT');
+  db.exec(`UPDATE expenses SET currency = (SELECT currency FROM families f WHERE f.id = expenses.family_id),
+    original_amount_pence = amount_pence, fx_rate = 1 WHERE currency IS NULL`);
 }
 
 /** Run fn inside a transaction; rolls back if it throws. */

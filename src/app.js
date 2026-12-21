@@ -7,13 +7,13 @@ const { openDb, tx } = require('./db');
 const auth = require('./auth');
 const { createNotifier, PREF_KEYS } = require('./notify');
 const receipt = require('./receipt');
+const { createFx, CURRENCIES, DEFAULT_CURRENCY, FxError } = require('./fx');
 
 const CATEGORIES = [
   'Food & snacks', 'Transport', 'School', 'Clothes', 'Entertainment',
   'Gifts', 'Hobbies & sport', 'Tech & games', 'Toiletries', 'Other',
 ];
 const PAYMENT_METHODS = ['Bank transfer', 'Cash', 'Added to pocket money', 'Other'];
-const CURRENCIES = ['GBP', 'EUR', 'USD', 'AUD', 'CAD', 'NZD', 'ZAR', 'INR'];
 const RECEIPT_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 const MAX_RECEIPT_BYTES = 5 * 1024 * 1024;
 const COOKIE = 'bod_session';
@@ -33,10 +33,10 @@ function str(v, field, { max = 200, required = true } = {}) {
   if (s.length > max) throw bad(`${field} must be at most ${max} characters`);
   return s;
 }
-function pence(v, field = 'Amount') {
+function pence(v, field = 'Amount', max = 1_000_000) {
   const n = typeof v === 'number' ? v : Number(String(v ?? '').replace(/[^0-9.]/g, ''));
   if (!Number.isFinite(n) || n <= 0) throw bad(`${field} must be more than zero`);
-  if (n > 1_000_000) throw bad(`${field} is too large`);
+  if (n > max) throw bad(`${field} is too large`);
   return Math.round(n * 100);
 }
 function isoDate(v, field = 'Date', { required = true } = {}) {
@@ -61,9 +61,10 @@ const today = () => new Date().toISOString().slice(0, 10);
 
 function createApp({
   dbFile = path.join(__dirname, '..', 'data', 'bank-of-dad.db'), dataDir,
-  pushSender, receiptReader, scheduler = false, log = console,
+  pushSender, receiptReader, fxFetcher, scheduler = false, log = console,
 } = {}) {
   const db = openDb(dbFile);
+  const fx = createFx({ db, ...(fxFetcher ? { fetcher: fxFetcher } : {}) });
 
   // ---------- push notifications (Web Push / VAPID) ----------
   const webpush = require('web-push');
@@ -117,7 +118,7 @@ function createApp({
 
   // ---------- session ----------
   const sessionUser = db.prepare(`
-    SELECT u.id, u.family_id, u.role, u.name, u.username, f.name AS family_name, f.currency
+    SELECT u.id, u.family_id, u.role, u.name, u.username, u.last_currency, f.name AS family_name, f.currency
     FROM sessions s JOIN users u ON u.id = s.user_id JOIN families f ON f.id = u.family_id
     WHERE s.token = ? AND s.expires_at > ? AND u.active = 1`);
   app.use((req, res, next) => {
@@ -127,6 +128,7 @@ function createApp({
     next();
   });
   const requireUser = (req, res, next) => (req.user ? next() : next(new HttpError(401, 'Please log in')));
+  const asyncRoute = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
   const requireParent = (req, res, next) =>
     !req.user ? next(new HttpError(401, 'Please log in'))
       : req.user.role !== 'parent' ? next(new HttpError(403, 'Only parents can do that')) : next();
@@ -141,6 +143,8 @@ function createApp({
     return {
       id: u.id, role: u.role, name: u.name, username: u.username,
       family: { name: u.family_name, currency: u.currency },
+      // New claims default to the currency this person used last.
+      last_currency: CURRENCIES.includes(u.last_currency) ? u.last_currency : u.currency,
     };
   }
 
@@ -167,6 +171,9 @@ function createApp({
       id: e.id, child_id: e.child_id, child_name: e.child_name,
       description: e.description, category: e.category, spent_on: e.spent_on, notes: e.notes,
       amount: e.amount_pence / 100,
+      currency: e.currency,
+      original_amount: (e.original_amount_pence ?? e.amount_pence) / 100,
+      fx_rate: e.fx_rate ?? 1, fx_date: e.fx_date, fx_source: e.fx_source,
       approved_amount: e.approved_amount_pence == null ? null : e.approved_amount_pence / 100,
       status: e.status, decision_note: e.decision_note, decided_by_name: e.decided_by_name, decided_at: e.decided_at,
       payment_id: e.payment_id, paid_on: e.paid_on, payment_method: e.payment_method, payment_reference: e.payment_reference,
@@ -174,6 +181,38 @@ function createApp({
       created_at: e.created_at, updated_at: e.updated_at,
     };
   }
+  /**
+   * Work out a claim's value in the family's home currency.
+   * A parent or kid can supply their own rate (e.g. what the bank actually charged); otherwise the
+   * reference rate for the day of the purchase is used.
+   */
+  async function priceClaim(homeCurrency, { currency, original, spentOn, manualRate }) {
+    if (!CURRENCIES.includes(currency)) throw bad('Unsupported currency');
+    if (currency === homeCurrency) return { currency, original, rate: 1, fxDate: null, source: null, home: original };
+    let rate;
+    let fxDate = null;
+    let source = 'manual';
+    if (manualRate !== undefined && manualRate !== null && manualRate !== '') {
+      rate = Number(manualRate);
+      if (!Number.isFinite(rate) || rate <= 0 || rate > 100_000) throw bad('Exchange rate must be a positive number');
+    } else {
+      try {
+        const r = await fx.getRate(currency, homeCurrency, spentOn);
+        ({ rate } = r);
+        fxDate = r.date;
+        source = 'auto';
+      } catch (err) {
+        if (!(err instanceof FxError)) throw err;
+        log.warn?.(`FX lookup failed: ${err.message}`);
+        throw new HttpError(503, `Couldn't look up the ${currency} → ${homeCurrency} exchange rate right now. Enter the rate yourself (e.g. from your bank statement).`);
+      }
+    }
+    const home = Math.round(original * rate);
+    if (home < 1) throw bad('That amount is too small once converted');
+    if (home > 100_000_000) throw bad('That amount is too large once converted');
+    return { currency, original, rate, fxDate, source, home };
+  }
+
   function saveReceipt(dataUrl) {
     const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl));
     if (!m) throw bad('Receipt must be a JPEG, PNG or WebP image');
@@ -190,14 +229,14 @@ function createApp({
   // ---------- setup & auth ----------
   app.get('/api/status', (req, res) => {
     const { n } = db.prepare('SELECT COUNT(*) AS n FROM families').get();
-    res.json({ needsSetup: n === 0, loggedIn: !!req.user });
+    res.json({ needsSetup: n === 0, loggedIn: !!req.user, currencies: CURRENCIES, defaultCurrency: DEFAULT_CURRENCY });
   });
 
   app.post('/api/setup', (req, res) => {
     if (db.prepare('SELECT 1 FROM families').get()) throw new HttpError(409, 'Bank of Dad is already set up');
     const b = req.body || {};
     const familyName = str(b.familyName, 'Family name', { max: 80 });
-    const currency = CURRENCIES.includes(b.currency) ? b.currency : 'GBP';
+    const currency = CURRENCIES.includes(b.currency) ? b.currency : DEFAULT_CURRENCY;
     const name = str(b.name, 'Your name', { max: 60 });
     const user = username(b.username);
     const pw = password(b.password, 'parent');
@@ -258,6 +297,7 @@ function createApp({
     res.json({
       name: req.user.family_name, currency: req.user.currency, members: members.map((m) => ({ ...m, active: !!m.active })),
       reminders: { frequency: f.reminder_frequency, hour: f.reminder_hour, weekday: f.reminder_weekday },
+      has_claims: !!db.prepare('SELECT 1 FROM expenses WHERE family_id = ? LIMIT 1').get(req.user.family_id),
     });
   });
 
@@ -266,6 +306,9 @@ function createApp({
     const name = b.name !== undefined ? str(b.name, 'Family name', { max: 80 }) : req.user.family_name;
     const currency = b.currency !== undefined ? b.currency : req.user.currency;
     if (!CURRENCIES.includes(currency)) throw bad('Unsupported currency');
+    if (currency !== req.user.currency && db.prepare('SELECT 1 FROM expenses WHERE family_id = ? LIMIT 1').get(req.user.family_id)) {
+      throw bad("The home currency can't be changed once there are claims, because every balance is kept in it. Claims can still be made in any currency.");
+    }
     const cur = db.prepare('SELECT reminder_frequency, reminder_hour, reminder_weekday FROM families WHERE id = ?').get(req.user.family_id);
     const rem = b.reminders || {};
     const frequency = rem.frequency !== undefined ? rem.frequency : cur.reminder_frequency;
@@ -338,42 +381,60 @@ function createApp({
 
   app.get('/api/expenses/:id', requireUser, (req, res) => res.json(shapeExpense(loadExpense(req, req.params.id))));
 
-  app.post('/api/expenses', requireUser, (req, res) => {
+  app.post('/api/expenses', requireUser, asyncRoute(async (req, res) => {
     const b = req.body || {};
     const childId = req.user.role === 'child' ? req.user.id : getChild(req.user.family_id, b.child_id).id;
     const description = str(b.description, 'What you bought', { max: 120 });
-    const amount = pence(b.amount);
+    const original = pence(b.amount, 'Amount', 1_000_000_000);
     const category = CATEGORIES.includes(b.category) ? b.category : 'Other';
     const spentOn = isoDate(b.spent_on || today(), 'Date');
     if (spentOn > today()) throw bad("The date can't be in the future");
     const notes = str(b.notes, 'Notes', { max: 1000, required: false });
+    const price = await priceClaim(req.user.currency, { currency: b.currency || req.user.currency, original, spentOn, manualRate: b.fx_rate });
     const receiptFile = b.receipt ? saveReceipt(b.receipt) : null;
-    const r = db.prepare(`INSERT INTO expenses (family_id, child_id, description, amount_pence, category, spent_on, notes, receipt_file)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(req.user.family_id, childId, description, amount, category, spentOn, notes, receiptFile);
+    const r = db.prepare(`INSERT INTO expenses (family_id, child_id, description, amount_pence, category, spent_on, notes, receipt_file,
+        currency, original_amount_pence, fx_rate, fx_date, fx_source)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(req.user.family_id, childId, description, price.home, category, spentOn, notes, receiptFile,
+      price.currency, price.original, price.rate, price.fxDate, price.source);
+    db.prepare('UPDATE users SET last_currency = ? WHERE id = ?').run(price.currency, req.user.id);
     const created = loadExpense(req, r.lastInsertRowid);
     fireAndForget(notifier.claimCreated(created, req.user));
     res.status(201).json(shapeExpense(created));
-  });
+  }));
 
-  app.patch('/api/expenses/:id', requireUser, (req, res) => {
+  app.patch('/api/expenses/:id', requireUser, asyncRoute(async (req, res) => {
     const e = loadExpense(req, req.params.id);
     if (req.user.role === 'child' && e.status !== 'pending') throw bad('You can only change claims that are still waiting for approval');
     if (e.status === 'paid') throw bad('This claim has been paid. Undo the payment first to change it.');
     const b = req.body || {};
     const description = b.description !== undefined ? str(b.description, 'What you bought', { max: 120 }) : e.description;
-    const amount = b.amount !== undefined ? pence(b.amount) : e.amount_pence;
+    const original = b.amount !== undefined ? pence(b.amount, 'Amount', 1_000_000_000) : (e.original_amount_pence ?? e.amount_pence);
+    const currency = b.currency !== undefined ? b.currency : (e.currency || req.user.currency);
     const category = b.category !== undefined ? (CATEGORIES.includes(b.category) ? b.category : 'Other') : e.category;
     const spentOn = b.spent_on !== undefined ? isoDate(b.spent_on, 'Date') : e.spent_on;
     if (spentOn > today()) throw bad("The date can't be in the future");
     const notes = b.notes !== undefined ? str(b.notes, 'Notes', { max: 1000, required: false }) : e.notes;
+    // Keep a manual rate unless it's replaced; re-look-up an automatic one if the currency or date changed.
+    let manualRate = b.fx_rate;
+    if (manualRate === undefined && e.fx_source === 'manual' && currency === e.currency) manualRate = e.fx_rate;
+    let price;
+    if (manualRate === undefined && currency === e.currency && spentOn === e.spent_on && e.fx_rate) {
+      price = { currency, original, rate: e.fx_rate, fxDate: e.fx_date, source: e.fx_source, home: Math.round(original * e.fx_rate) };
+      if (price.home < 1) throw bad('That amount is too small once converted');
+    } else {
+      price = await priceClaim(req.user.currency, { currency, original, spentOn, manualRate: manualRate === null ? undefined : manualRate });
+    }
     let receiptFile = e.receipt_file;
     if (b.receipt === null) receiptFile = null;
     else if (b.receipt) receiptFile = saveReceipt(b.receipt);
     db.prepare(`UPDATE expenses SET description = ?, amount_pence = ?, category = ?, spent_on = ?, notes = ?, receipt_file = ?,
-      updated_at = datetime('now') WHERE id = ?`).run(description, amount, category, spentOn, notes, receiptFile, e.id);
+      currency = ?, original_amount_pence = ?, fx_rate = ?, fx_date = ?, fx_source = ?,
+      approved_amount_pence = CASE WHEN approved_amount_pence > ? THEN ? ELSE approved_amount_pence END,
+      updated_at = datetime('now') WHERE id = ?`).run(description, price.home, category, spentOn, notes, receiptFile,
+      price.currency, price.original, price.rate, price.fxDate, price.source, price.home, price.home, e.id);
     if (receiptFile !== e.receipt_file) removeReceipt(e.receipt_file);
     res.json(shapeExpense(loadExpense(req, e.id)));
-  });
+  }));
 
   app.delete('/api/expenses/:id', requireUser, (req, res) => {
     const e = loadExpense(req, req.params.id);
@@ -487,8 +548,21 @@ function createApp({
     res.json({ ok: true });
   });
 
+  // ---------- exchange rates ----------
+  app.get('/api/fx', requireUser, asyncRoute(async (req, res) => {
+    const from = String(req.query.from || '');
+    const date = isoDate(req.query.date || today(), 'Date');
+    if (!CURRENCIES.includes(from)) throw bad('Unsupported currency');
+    try {
+      const r = await fx.getRate(from, req.user.currency, date > today() ? today() : date);
+      res.json({ from, to: req.user.currency, ...r });
+    } catch (err) {
+      if (!(err instanceof FxError)) throw err;
+      throw new HttpError(503, `Couldn't look up the ${from} → ${req.user.currency} rate right now. You can type the rate in yourself.`);
+    }
+  }));
+
   // ---------- notifications ----------
-  const asyncRoute = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
   app.get('/api/push/config', requireUser, (req, res) => {
     const devices = db.prepare('SELECT COUNT(*) AS n FROM push_subscriptions WHERE user_id = ?').get(req.user.id).n;
@@ -614,11 +688,14 @@ function createApp({
       if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`; // neutralise spreadsheet formulas
       return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
     };
-    const header = ['Date', 'Child', 'Description', 'Category', 'Claimed', 'Approved', 'Status', 'Paid on', 'Payment method', 'Notes', 'Parent note'];
+    const header = ['Date', 'Child', 'Description', 'Category', `Claimed (${req.user.currency})`, `Approved (${req.user.currency})`, 'Status', 'Paid on', 'Payment method', 'Notes', 'Parent note',
+      'Spent in currency', 'Amount spent', 'Exchange rate', 'Rate date', 'Rate source'];
     const lines = [header.join(',')].concat(rows.map((e) => [
       e.spent_on, e.child_name, e.description, e.category, (e.amount_pence / 100).toFixed(2),
       e.approved_amount_pence == null ? '' : (e.approved_amount_pence / 100).toFixed(2),
       e.status, e.paid_on, e.payment_method, e.notes, e.decision_note,
+      e.currency || req.user.currency, ((e.original_amount_pence ?? e.amount_pence) / 100).toFixed(2), e.fx_rate ?? 1, e.fx_date,
+      e.fx_source === 'auto' ? 'ECB reference rate' : e.fx_source === 'manual' ? 'Entered manually' : '',
     ].map(cell).join(',')));
     res.set('Content-Type', 'text/csv; charset=utf-8');
     res.set('Content-Disposition', `attachment; filename="bank-of-dad-${today()}.csv"`);

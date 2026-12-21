@@ -8,6 +8,7 @@ A small, self-hosted family web app for expense claims:
 
   They can see what's waiting, approved, paid or declined, and how much they're owed.
 - **Parents** review claims (approve, approve a smaller amount, or decline with a note), then **pay up**: pay however you like (bank transfer, cash, pocket money) and tick off which claims that payment covered. Mistakes can be undone.
+- **Currencies:** the family has a home currency (**AUD** by default), and all balances, payments and insights are in it. A claim can be made in any of about 30 currencies. It's converted at the official exchange rate for the day the money was spent, or at a rate you enter (e.g. from your bank statement). The currency picker remembers the last currency each person used.
 - **Push notifications:** parents are notified when a claim comes in. Kids are notified when a claim is approved or declined and when they're paid. A daily or weekly **balances outstanding** reminder goes out at a time you choose.
 - **Insights** show spending per month, by category and by child, plus approval rate, average claim, biggest purchases and what's still owed, for any period. You can export everything to CSV.
 
@@ -49,6 +50,8 @@ npm test
 | `VAPID_SUBJECT` | `mailto:bank-of-dad@example.com` | Contact address sent to push services. Set this to your own email address |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | generated | Push keys. Generated on first run and stored in the database unless you set them |
 | `RECEIPT_OCR` | on     | Set to `off` to disable reading receipt photos               |
+| `FX_RATES` | on        | Set to `off` to disable automatic exchange rates (rates must then be typed in) |
+| `FX_API_URL` | `https://api.frankfurter.dev/v1` | Exchange-rate service (any Frankfurter-compatible API) |
 
 **Back up `DATA_DIR`.** It holds everything, including the push notification keys. If the keys are lost, everyone has to turn notifications on again.
 
@@ -59,6 +62,16 @@ Each person turns notifications on per device: on their account page (⚙️ at 
 - **Push notifications need HTTPS** (plain `http://localhost` also works for testing). If the family uses it over the internet, put it behind HTTPS. A home-network-only setup over plain `http://192.168…` can't use push.
 - **iPhone/iPad** (iOS 16.4+): open the site in Safari, tap **Share → Add to Home Screen**, open Bank of Dad from the Home Screen icon, then turn on notifications. Apple only allows web push for installed apps.
 - **Android, Windows, Mac, Linux:** Chrome, Edge, Firefox and Safari all work directly.
+
+## Currencies & exchange rates
+
+- The **home currency** is chosen at setup (AUD unless you pick another). It can be changed on the Family page until the first claim is made. After that it's locked, because every balance is stored in it.
+- Kids choose the currency next to the amount. The form shows the converted amount as they type, e.g. "≈ A$16.51 · 1 EUR = 1.6512 AUD". The claim keeps the original amount, the currency and the rate used. Parents approve and pay in the home currency.
+- Rates are the **European Central Bank's daily reference rates**, fetched from the free [Frankfurter](https://frankfurter.dev) API (no API key needed) for the date of the purchase. The ECB doesn't publish at weekends, so Saturday and Sunday use Friday's rate. Rates are cached, so each currency and day is looked up only once.
+- Anyone can tap **Use a different rate** to enter the rate they were actually charged. Parents can also correct the rate later by editing the claim.
+- If the rate service can't be reached, the form asks for the rate instead of guessing.
+- Supported currencies are the ~30 the ECB publishes: AUD, NZD, USD, GBP, EUR, CAD, SGD, JPY, CHF, CNY, HKD, INR, IDR, KRW, MYR, PHP, THB, ZAR and others.
+- In photo mode, a receipt with an unambiguous currency sign (€, £, ¥, ₹, …) also sets the currency.
 
 ## Receipt reading
 

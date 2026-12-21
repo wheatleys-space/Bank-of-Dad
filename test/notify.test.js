@@ -35,7 +35,7 @@ test('push notifications for claims, decisions, payments and reminders', async (
   const amy = client(base);
   const settle = () => new Promise((r) => setTimeout(r, 30));
 
-  await dad('POST', '/api/setup', { familyName: 'Fam', name: 'Dad', username: 'dad', password: 'supersecret' });
+  await dad('POST', '/api/setup', { familyName: 'Fam', name: 'Dad', username: 'dad', password: 'supersecret', currency: 'GBP' });
   const amyId = (await dad('POST', '/api/members', { role: 'child', name: 'Amy', username: 'amy', password: '1111' })).body.id;
   await amy('POST', '/api/login', { username: 'amy', password: '1111' });
 

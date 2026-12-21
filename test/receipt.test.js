@@ -16,7 +16,7 @@ Coke 500ml 1.85
 TOTAL £5.30
 CARD 5.30
 CHANGE 0.00`, { today });
-  assert.deepEqual(r, { merchant: 'Greggs', amount: 5.3, amount_sure: true, date: '2026-12-14', category: 'Food & snacks' });
+  assert.deepEqual(r, { merchant: 'Greggs', amount: 5.3, amount_sure: true, date: '2026-12-14', category: 'Food & snacks', currency: 'GBP' });
 });
 
 test('prefers the grand total over subtotal and VAT, and reads written dates', () => {
@@ -62,5 +62,5 @@ Change 1.96
 });
 
 test('copes with unreadable text', () => {
-  assert.deepEqual(parseReceipt('~~ ### ~~', { today }), { merchant: null, amount: null, amount_sure: false, date: null, category: null });
+  assert.deepEqual(parseReceipt('~~ ### ~~', { today }), { merchant: null, amount: null, amount_sure: false, date: null, category: null, currency: null });
 });

@@ -47,7 +47,7 @@ async function shutdown() {
 // ---------------------------------------------------------------------------
 // Parsing
 // ---------------------------------------------------------------------------
-const MONEY_RE = /(?:[£$€]\s?)?(\d{1,4}(?:,\d{3})*[.,]\d{2})(?!\d)/g;
+const MONEY_RE = /(?:[£$€¥₹₩฿₱]\s?)?(\d{1,4}(?:,\d{3})*[.,]\d{2})(?!\d)/g;
 const toNumber = (s) => Number(s.replace(/,(?=\d{3}\b)/g, '').replace(',', '.'));
 
 const TOTAL_RE = /\b(grand\s*total|total\s*(?:due|to\s*pay|paid|gbp|eur|usd)?|amount\s*(?:due|paid)|balance\s*(?:due)?|to\s*pay|you\s*paid|sale\s*total)\b/i;
@@ -131,6 +131,19 @@ function guessCategory(text) {
   return null;
 }
 
+// Only symbols/codes that point at one currency; "$" alone is ambiguous (AUD, USD, NZD, ...).
+const CURRENCY_HINTS = [
+  ['EUR', /€|\bEUR\b/], ['GBP', /£|\bGBP\b/], ['JPY', /¥|\bJPY\b|円/], ['INR', /₹|\bINR\b/], ['KRW', /₩|\bKRW\b/],
+  ['THB', /฿|\bTHB\b/], ['PHP', /₱|\bPHP\b/], ['USD', /\bUSD\b|US\$/], ['NZD', /\bNZD\b|NZ\$/], ['AUD', /\bAUD\b|A\$/],
+  ['CAD', /\bCAD\b|C\$/], ['SGD', /\bSGD\b|S\$/], ['HKD', /\bHKD\b|HK\$/], ['CHF', /\bCHF\b/], ['SEK', /\bSEK\b/],
+  ['NOK', /\bNOK\b/], ['DKK', /\bDKK\b/], ['PLN', /\bPLN\b|zł/i], ['CZK', /\bCZK\b|Kč/], ['MYR', /\bMYR\b|\bRM\s?\d/],
+  ['IDR', /\bIDR\b|\bRp\.?\s?\d/], ['CNY', /\bCNY\b|\bRMB\b/], ['ZAR', /\bZAR\b/],
+];
+function findCurrency(text) {
+  const hits = CURRENCY_HINTS.filter(([, re]) => re.test(text)).map(([c]) => c);
+  return hits.length === 1 ? hits[0] : null;
+}
+
 /** Turn raw OCR text into suggested claim fields. */
 function parseReceipt(text, opts = {}) {
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
@@ -138,7 +151,7 @@ function parseReceipt(text, opts = {}) {
   const { amount, sure } = findAmount(lines);
   const date = findDate(text, opts);
   const category = guessCategory(`${merchant || ''}\n${text}`);
-  return { merchant, amount, amount_sure: sure, date, category };
+  return { merchant, amount, amount_sure: sure, date, category, currency: findCurrency(text) };
 }
 
 module.exports = { ocr, parseReceipt, shutdown };

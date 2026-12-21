@@ -311,3 +311,23 @@ details.table-view summary { cursor: pointer; color: var(--ink-2); font-size: .8
 label.check { display: flex; align-items: center; gap: .6rem; font-weight: 500; padding: .35rem 0; }
 .account-link { display: inline-flex; align-items: center; gap: .35rem; text-decoration: none; }
 .account-link:hover .name { text-decoration: underline; }
+
+/* ---------- currencies ---------- */
+.amount-group { display: flex; gap: .4rem; }
+.amount-group select { width: auto; flex: none; font-weight: 700; padding-right: .3rem; }
+.amount-group .money-input { flex: 1; min-width: 0; }
+.money-input span { max-width: 2.2rem; overflow: hidden; }
+.fx { background: var(--surface-2); border-radius: 10px; padding: .6rem .8rem; margin: -.3rem 0 .9rem; font-size: .92rem; }
+.fx .field { margin: .5rem 0 0; }
+.fx input { max-width: 180px; }
+.warn-text { color: var(--st-pending-ink); font-weight: 600; }
+.foreign { font-weight: 600; }
+.review .r { text-align: right; }
+/* Amount box: symbol sits inside, sized to its content (e.g. "$", "A$", "NZ$", "CHF"). */
+.money-input { display: flex; align-items: center; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding-left: .7rem; }
+.money-input:focus-within { outline: 3px solid var(--focus); outline-offset: 1px; }
+.money-input span, .review-actions .money-input span { position: static; transform: none; max-width: none; white-space: nowrap; margin-right: .1rem; }
+.money-input input, .review-actions .money-input input { border: 0; background: transparent; padding-left: .2rem; min-width: 0; }
+.money-input input:focus-visible { outline: none; }
+.review-actions .money-input { padding-left: .55rem; width: 130px; }
+@media (max-width: 520px) { .inline-fields .amount-field { grid-column: 1 / -1; } }

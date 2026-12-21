@@ -38,16 +38,34 @@ const todayISO = () => {
 };
 const isoOf = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 
-function money(v, compact = false) {
-  const currency = state.me?.family.currency || 'GBP';
+const homeCurrency = () => state.me?.family.currency || 'AUD';
+/** Format an amount; in the family's home currency unless another currency code is given. */
+function money(v, compact = false, currency = homeCurrency()) {
   const opts = { style: 'currency', currency };
   if (compact) Object.assign(opts, { maximumFractionDigits: v >= 100 || v === 0 ? 0 : 2, minimumFractionDigits: 0 });
   return new Intl.NumberFormat(undefined, opts).format(v);
 }
-const currencySymbol = () => {
-  const parts = new Intl.NumberFormat(undefined, { style: 'currency', currency: state.me?.family.currency || 'GBP' }).formatToParts(0);
-  return parts.find((p) => p.type === 'currency')?.value || '£';
+/** Format in a specific currency; a bare "$" is ambiguous (AUD? USD?), so those show their code instead. */
+function inCurrency(v, currency) {
+  const nf = new Intl.NumberFormat(undefined, { style: 'currency', currency });
+  const sym = nf.formatToParts(0).find((p) => p.type === 'currency')?.value;
+  return sym === '$' && currency !== homeCurrency()
+    ? new Intl.NumberFormat(undefined, { style: 'currency', currency, currencyDisplay: 'code' }).format(v)
+    : nf.format(v);
+}
+const currencySymbol = (currency = homeCurrency()) => {
+  const parts = new Intl.NumberFormat(undefined, { style: 'currency', currency }).formatToParts(0);
+  return parts.find((p) => p.type === 'currency')?.value || currency;
 };
+const currencyDecimals = (currency) => new Intl.NumberFormat(undefined, { style: 'currency', currency }).resolvedOptions().maximumFractionDigits;
+const currencyName = (code) => {
+  try { return new Intl.DisplayNames(undefined, { type: 'currency' }).of(code); } catch { return code; }
+};
+const currencyOption = (code, selected) => html`<option value="${code}" ${raw(code === selected ? 'selected' : '')}>${code} · ${currencyName(code)}</option>`;
+const isForeign = (e) => e.currency && e.currency !== homeCurrency();
+/** "€5.00" for a claim made in another currency, else ''. */
+const spentNote = (e) => (isForeign(e) ? inCurrency(e.original_amount, e.currency) : '');
+const fmtRate = (r) => (r >= 100 ? r.toFixed(2) : r >= 1 ? r.toFixed(4) : r.toPrecision(4));
 const fmtDate = (iso) => (iso ? new Date(`${iso.slice(0, 10)}T12:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '');
 const fmtMonth = (ym, long = false) => new Date(`${ym}-15T12:00:00`).toLocaleDateString(undefined, { month: 'short', ...(long ? { year: 'numeric' } : {}) });
 const pct = (v) => (v == null ? '–' : `${Math.round(v * 100)}%`);
@@ -365,13 +383,13 @@ async function viewLogin() {
 async function viewSetup() {
   const st = await GET('/api/status');
   if (!st.needsSetup) { go('/login'); return; }
-  const currencies = ['GBP', 'EUR', 'USD', 'AUD', 'CAD', 'NZD', 'ZAR', 'INR'];
   $('#main').innerHTML = authShell(html`
     <h2>Open your Bank of Dad</h2>
     <p class="muted small">You'll be the first parent. You can add your kids (and another parent) next.</p>
     <form id="setup" novalidate>
       <div class="field"><label for="fam">Family name</label><input id="fam" name="familyName" placeholder="The Smiths" required></div>
-      <div class="field"><label for="cur">Currency</label><select id="cur" name="currency">${currencies.map((c) => html`<option ${raw(c === 'GBP' ? 'selected' : '')}>${c}</option>`)}</select></div>
+      <div class="field"><label for="cur">Home currency</label><select id="cur" name="currency">${st.currencies.map((c) => currencyOption(c, st.defaultCurrency))}</select>
+        <div class="hint">Balances and payments are kept in this. Claims can still be made in other currencies.</div></div>
       <div class="field"><label for="nm">Your name</label><input id="nm" name="name" placeholder="Dad" required></div>
       <div class="field"><label for="un">Username</label><input id="un" name="username" autocapitalize="none" autocomplete="username" required></div>
       <div class="field"><label for="pw">Password</label><input id="pw" name="password" type="password" autocomplete="new-password" required><div class="hint">At least 8 characters.</div></div>
@@ -400,7 +418,7 @@ function claimItem(e, { showChild = false } = {}) {
   return html`<li><button class="item" data-claim="${e.id}">
     <span class="emoji" aria-hidden="true">${CAT_EMOJI[e.category] || '🧾'}</span>
     <span class="main"><span class="title">${e.description}</span>
-      <span class="meta">${showChild ? html`<b>${e.child_name}</b> · ` : ''}${fmtDate(e.spent_on)} · ${e.category}${e.receipt_url ? ' · 📎' : ''}</span></span>
+      <span class="meta">${showChild ? html`<b>${e.child_name}</b> · ` : ''}${fmtDate(e.spent_on)} · ${e.category}${e.receipt_url ? ' · 📎' : ''}${isForeign(e) ? html` · <span class="foreign">${spentNote(e)}</span>` : ''}</span></span>
     <span class="amt">${changed ? html`<s>${money(e.amount)}</s>${money(e.approved_amount)}` : money(e.amount)}<br>${pill(e.status)}</span>
   </button></li>`;
 }
@@ -421,6 +439,8 @@ async function openClaim(id, onChange = render) {
     <p>${pill(e.status)}</p>
     <dl class="facts">
       ${parent ? html`<dt>Who</dt><dd>${e.child_name}</dd>` : ''}
+      ${isForeign(e) ? html`<dt>Spent</dt><dd class="num">${spentNote(e)}</dd>
+        <dt>Exchange rate</dt><dd>1 ${e.currency} = ${fmtRate(e.fx_rate)} ${homeCurrency()} <span class="muted small">${e.fx_source === 'manual' ? '(entered by hand)' : `(official rate, ${fmtDate(e.fx_date)})`}</span></dd>` : ''}
       <dt>Claimed</dt><dd class="num">${money(e.amount)}</dd>
       ${e.approved_amount != null ? html`<dt>Approved</dt><dd class="num">${money(e.approved_amount)}</dd>` : ''}
       <dt>Spent on</dt><dd>${fmtDate(e.spent_on)}</dd>
@@ -509,6 +529,9 @@ async function viewClaimForm(id) {
   // Kids start in photo mode the first time; after that we remember their choice on this device.
   let mode = existing ? 'type' : (localStorage.getItem(ENTRY_MODE_KEY) || (parent ? 'type' : 'photo'));
   let scanned = false;
+  // Default to the currency this person used last; editing keeps the claim's own currency.
+  const startCurrency = existing?.currency || state.me.last_currency || homeCurrency();
+  const startAmount = existing ? existing.original_amount.toFixed(currencyDecimals(startCurrency)) : '';
   const preselect = new URLSearchParams(location.hash.split('?')[1] || '').get('child');
   $('#main').innerHTML = html`
     <div class="page-head"><h1>${existing ? 'Edit claim' : 'New claim'}</h1></div>
@@ -535,8 +558,20 @@ async function viewClaimForm(id) {
       ${parent && !existing ? html`<div class="field"><label for="child">Who is this for?</label><select id="child" name="child_id">${children.map((c) => html`<option value="${c.child_id}" ${raw(String(c.child_id) === preselect ? 'selected' : '')}>${c.name}</option>`)}</select></div>` : ''}
       <div class="field"><label for="desc">What did you buy?</label><input id="desc" name="description" maxlength="120" required placeholder="e.g. Bus ticket to school" value="${existing?.description || ''}"><div class="hint" id="desc-hint"></div></div>
       <div class="inline-fields">
-        <div class="field"><label for="amt">How much?</label><div class="money-input"><span>${currencySymbol()}</span><input id="amt" name="amount" inputmode="decimal" required placeholder="0.00" value="${existing ? existing.amount.toFixed(2) : ''}"></div><div class="hint" id="amt-hint"></div></div>
+        <div class="field amount-field"><label for="amt">How much?</label>
+          <div class="amount-group">
+            <select id="cur" name="currency" aria-label="Currency" title="Currency">${state.currencies.map((c) => html`<option value="${c}" ${raw(c === startCurrency ? 'selected' : '')}>${c}</option>`)}</select>
+            <div class="money-input"><span id="cur-sym">${currencySymbol(startCurrency)}</span><input id="amt" name="amount" inputmode="decimal" required placeholder="${(0).toFixed(currencyDecimals(startCurrency))}" value="${startAmount}"></div>
+          </div><div class="hint" id="amt-hint"></div></div>
         <div class="field"><label for="date">When?</label><input id="date" name="spent_on" type="date" max="${todayISO()}" value="${existing?.spent_on || todayISO()}"><div class="hint" id="date-hint"></div></div>
+      </div>
+      <div class="fx hidden" id="fx" aria-live="polite">
+        <div id="fx-line"></div>
+        <button type="button" class="btn link small" id="fx-edit">Use a different rate</button>
+        <div class="field hidden" id="fx-manual"><label for="fx-rate" id="fx-rate-label"></label>
+          <input id="fx-rate" inputmode="decimal" autocomplete="off">
+          <div class="hint">Tip: your bank statement shows the rate you were actually charged.</div>
+          <button type="button" class="btn link small" id="fx-auto">Use the official rate instead</button></div>
       </div>
       <div class="field"><label id="cat-label">What kind of thing?</label>
         <div class="chips" role="group" aria-labelledby="cat-label" id="cats">${state.categories.map((c) => html`<button type="button" class="chip" data-cat="${c}" aria-pressed="${c === category}">${CAT_EMOJI[c] || ''} ${c}</button>`)}</div></div>
@@ -555,6 +590,65 @@ async function viewClaimForm(id) {
     category = cat;
     $$('#cats .chip').forEach((c) => c.setAttribute('aria-pressed', String(c.dataset.cat === cat)));
   };
+  // ---- currency & exchange rate ----
+  const fx = { auto: null, manual: existing?.fx_source === 'manual', seq: 0 };
+  const curSel = $('#cur');
+  const rateInput = $('#fx-rate');
+  if (fx.manual) rateInput.value = String(existing.fx_rate);
+  function drawFx() {
+    const cur = curSel.value;
+    const home = homeCurrency();
+    $('#fx').classList.toggle('hidden', cur === home);
+    if (cur === home) return;
+    $('#fx-rate-label').textContent = `1 ${cur} = how many ${home}?`;
+    $('#fx-manual').classList.toggle('hidden', !fx.manual);
+    $('#fx-edit').classList.toggle('hidden', fx.manual);
+    const amount = Number(String($('#amt').value).replace(/[^0-9.]/g, ''));
+    const rate = fx.manual ? Number(rateInput.value) : fx.auto?.rate;
+    const line = $('#fx-line');
+    if (fx.auto === 'loading' && !fx.manual) { line.textContent = 'Looking up the exchange rate…'; return; }
+    if (!(rate > 0)) {
+      line.innerHTML = fx.manual ? html`Enter the exchange rate to see it in ${home}.`.s
+        : html`<span class="warn-text">Couldn't get the ${cur} → ${home} rate right now.</span>`.s;
+      return;
+    }
+    const converted = amount > 0 ? html`≈ <b>${money(Math.round(amount * rate * 100) / 100)}</b> · ` : '';
+    const source = fx.manual ? 'your rate' : html`official rate for ${fmtDate(fx.auto.date)}`;
+    line.innerHTML = html`${converted}1 ${cur} = ${fmtRate(rate)} ${home} <span class="muted">(${source})</span>`.s;
+  }
+  async function loadRate() {
+    const cur = curSel.value;
+    if (cur === homeCurrency()) { drawFx(); return; }
+    const seq = ++fx.seq;
+    fx.auto = 'loading';
+    drawFx();
+    try {
+      const r = await GET(`/api/fx?from=${cur}&date=${$('#date').value || todayISO()}`);
+      if (seq === fx.seq) fx.auto = r;
+    } catch {
+      if (seq === fx.seq) { fx.auto = null; fx.manual = true; }
+    }
+    if (seq === fx.seq) drawFx();
+  }
+  curSel.addEventListener('change', () => {
+    $('#cur-sym').textContent = currencySymbol(curSel.value);
+    $('#amt').placeholder = (0).toFixed(currencyDecimals(curSel.value));
+    if (fx.manual && !(existing && curSel.value === existing.currency)) { fx.manual = false; rateInput.value = ''; }
+    loadRate();
+  });
+  $('#date').addEventListener('change', () => { if (!fx.manual) loadRate(); });
+  $('#amt').addEventListener('input', drawFx);
+  rateInput.addEventListener('input', drawFx);
+  $('#fx-edit').addEventListener('click', () => {
+    fx.manual = true;
+    if (!rateInput.value && fx.auto?.rate) rateInput.value = fmtRate(fx.auto.rate);
+    drawFx();
+    rateInput.focus();
+  });
+  $('#fx-auto').addEventListener('click', () => { fx.manual = false; rateInput.value = ''; loadRate(); });
+  // An existing claim shows its stored rate; a new one looks it up.
+  if (existing && isForeign(existing) && !fx.manual) { fx.auto = { rate: existing.fx_rate, date: existing.fx_date || existing.spent_on }; drawFx(); } else loadRate();
+
   const showPreview = (src) => {
     preview.innerHTML = src ? html`<img class="receipt-thumb" src="${src}" alt="Receipt preview"><button type="button" class="btn small danger" id="rm-rcpt">Remove</button>`.s : '';
     $('#rm-rcpt')?.addEventListener('click', () => { receipt = null; $('#rcpt').value = ''; showPreview(null); });
@@ -606,6 +700,11 @@ async function viewClaimForm(id) {
       if (found.amount != null && autoFill($('#amt'), found.amount.toFixed(2))) got.push('total');
       if (found.date && autoFill($('#date'), found.date)) got.push('date');
       if (found.category) setCategory(found.category);
+      if (found.currency && found.currency !== curSel.value && state.currencies.includes(found.currency)) {
+        curSel.value = found.currency;
+        curSel.dispatchEvent(new Event('change'));
+        got.push(`currency (${found.currency})`);
+      }
       if (found.amount == null) $('#amt-hint').textContent = "Couldn't spot the total. Please type it in.";
       else if (!found.amount_sure) $('#amt-hint').textContent = 'Best guess. Please check this matches the total.';
       if (!found.merchant) $('#desc-hint').textContent = 'What was it? e.g. "Lunch at Greggs"';
@@ -639,13 +738,20 @@ async function viewClaimForm(id) {
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = Object.fromEntries(new FormData(form));
-    const body = { description: f.description, amount: f.amount, spent_on: f.spent_on, notes: f.notes, category };
+    const body = { description: f.description, amount: f.amount, spent_on: f.spent_on, notes: f.notes, category, currency: curSel.value };
+    if (curSel.value !== homeCurrency()) {
+      if (fx.manual) {
+        if (!(Number(rateInput.value) > 0)) { $('#err').textContent = 'Please enter the exchange rate.'; rateInput.focus(); return; }
+        body.fx_rate = Number(rateInput.value);
+      } else if (existing?.fx_source === 'manual') body.fx_rate = null; // switch back to the official rate
+    }
     if (f.child_id) body.child_id = Number(f.child_id);
     if (receipt !== undefined) body.receipt = receipt;
     await busy(e.submitter, async () => {
       try {
         if (existing) await PATCH(`/api/expenses/${existing.id}`, body);
         else await POST('/api/expenses', body);
+        state.me.last_currency = body.currency;
         toast(existing ? 'Saved' : parent ? 'Claim added' : 'Sent! Fingers crossed 🤞');
         go(parent ? '/claims' : '/home');
       } catch (err) { $('#err').textContent = err.message; }
@@ -673,7 +779,7 @@ async function viewReview() {
           <h3>${e.description}</h3>
           ${e.notes ? html`<p class="small">${e.notes}</p>` : ''}
         </div>
-        <div class="num" aria-label="Amount claimed"><b>${money(e.amount)}</b></div>
+        <div class="num r" aria-label="Amount claimed"><b>${money(e.amount)}</b>${isForeign(e) ? html`<div class="small muted">${spentNote(e)} @ ${fmtRate(e.fx_rate)}</div>` : ''}</div>
         <div class="review-actions">
           <div class="money-input" title="Approve a different amount"><span>${currencySymbol()}</span><input aria-label="Amount to approve" data-amount inputmode="decimal" value="${e.amount.toFixed(2)}"></div>
           <input class="note" data-note placeholder="Note for ${e.child_name} (optional)" maxlength="500">
@@ -727,7 +833,7 @@ async function viewPay() {
       return html`<form class="card pay-card" data-child="${b.child_id}">
         <div class="row between"><h2>${b.name}</h2><span class="owed num" data-total>${money(b.owed)}</span></div>
         <div class="pay-items">${items.map((e) => html`<label><input type="checkbox" checked value="${e.id}" data-amt="${e.approved_amount}">
-          <span class="grow">${e.description} <span class="muted small">· ${fmtDate(e.spent_on)}</span></span><span class="num">${money(e.approved_amount)}</span></label>`)}</div>
+          <span class="grow">${e.description} <span class="muted small">· ${fmtDate(e.spent_on)}${isForeign(e) ? ` · ${spentNote(e)}` : ''}</span></span><span class="num">${money(e.approved_amount)}</span></label>`)}</div>
         <div class="inline-fields">
           <div class="field"><label>How did you pay?</label><select name="method">${state.methods.map((m) => html`<option>${m}</option>`)}</select></div>
           <div class="field"><label>Date paid</label><input type="date" name="paid_on" value="${todayISO()}" max="${todayISO()}"></div>
@@ -779,7 +885,7 @@ async function viewAllClaims() {
     if (!rows) return;
     $('#rows').innerHTML = rows.length ? rows.map((e) => html`<tr class="clickable" data-claim="${e.id}" tabindex="0">
       <td>${fmtDate(e.spent_on)}</td><td>${e.child_name}</td><td>${e.description}${e.receipt_url ? ' 📎' : ''}</td>
-      <td class="hide-sm">${e.category}</td><td class="r">${money(e.amount)}</td><td class="r">${e.approved_amount != null ? money(e.approved_amount) : '–'}</td><td>${pill(e.status)}</td></tr>`.s).join('')
+      <td class="hide-sm">${e.category}</td><td class="r">${money(e.amount)}${isForeign(e) ? html`<div class="small muted">${spentNote(e)}</div>` : ''}</td><td class="r">${e.approved_amount != null ? money(e.approved_amount) : '–'}</td><td>${pill(e.status)}</td></tr>`.s).join('')
       : '<tr><td colspan="7" class="empty">No claims match.</td></tr>';
     const claimed = rows.reduce((s, e) => s + e.amount, 0);
     const appr = rows.reduce((s, e) => s + (e.approved_amount || 0), 0);
@@ -971,7 +1077,9 @@ async function viewFamily() {
         <table><tbody>${parents.map(memberRow)}</tbody></table></section>
       <section class="card"><h2>Settings</h2>
         <form id="fam-form"><div class="field"><label for="fam-name">Family name</label><input id="fam-name" name="name" value="${fam.name}" maxlength="80"></div>
-          <div class="field"><label for="fam-cur">Currency</label><select id="fam-cur" name="currency">${state.currencies.map((c) => html`<option ${raw(c === fam.currency ? 'selected' : '')}>${c}</option>`)}</select></div>
+          <div class="field"><label for="fam-cur">Home currency</label><select id="fam-cur" name="currency" ${raw(fam.has_claims ? 'disabled' : '')}>${state.currencies.map((c) => currencyOption(c, fam.currency))}</select>
+            <div class="hint">${fam.has_claims ? 'Locked now there are claims, because all balances are kept in it. Kids can still claim in any currency; it’s converted automatically.'
+              : 'Balances and payments are kept in this. Claims can be made in any currency.'}</div></div>
           <button class="btn primary">Save</button></form></section>
       <section class="card"><h2>🔔 Balance reminders</h2>
         <p class="small muted">A push notification about money still owed and claims waiting for review. It only goes out if something is outstanding. Parents and kids can each switch reminders off on their own account page.</p>
