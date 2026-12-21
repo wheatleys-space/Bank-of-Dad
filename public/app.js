@@ -135,6 +135,100 @@ function readReceipt(file) {
   });
 }
 
+// ---------------------------------------------------------------------------
+// Push notifications
+// ---------------------------------------------------------------------------
+const push = {
+  supported: 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window,
+  isIOS: /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1),
+  standalone: matchMedia('(display-mode: standalone)').matches || navigator.standalone === true,
+};
+const b64urlToBytes = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), (c) => c.charCodeAt(0));
+
+async function pushSubscription() {
+  if (!push.supported) return null;
+  const reg = await navigator.serviceWorker.getRegistration();
+  return reg ? reg.pushManager.getSubscription() : null;
+}
+
+/** Ask permission, subscribe this device and register it with the server. */
+async function enablePush() {
+  if (!push.supported) {
+    throw new Error(push.isIOS && !push.standalone
+      ? 'On iPhone/iPad, first add Bank of Dad to your Home Screen (Share → Add to Home Screen), then open it from there.'
+      : "This browser can't do notifications.");
+  }
+  const permission = await Notification.requestPermission();
+  if (permission !== 'granted') {
+    throw new Error(permission === 'denied'
+      ? 'Notifications are blocked for this site. Allow them in your browser or phone settings, then try again.'
+      : 'Notifications were not switched on.');
+  }
+  const { publicKey } = await GET('/api/push/config');
+  const reg = await navigator.serviceWorker.ready;
+  const key = b64urlToBytes(publicKey);
+  let sub = await reg.pushManager.getSubscription();
+  const sameKey = (a, b) => a && a.byteLength === b.byteLength && new Uint8Array(a).every((v, i) => v === b[i]);
+  if (sub && !sameKey(sub.options?.applicationServerKey, key)) { await sub.unsubscribe(); sub = null; }
+  if (!sub) {
+    try {
+      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+    } catch (err) {
+      throw new Error(`This browser wouldn't set up notifications. If it's a private/incognito window, try a normal one. (${err.message})`);
+    }
+  }
+  await POST('/api/push/subscribe', { subscription: sub.toJSON() });
+  localStorage.removeItem('bod_push_dismissed');
+}
+
+async function disablePush() {
+  const sub = await pushSubscription();
+  if (!sub) return;
+  await POST('/api/push/unsubscribe', { endpoint: sub.endpoint }).catch(() => {});
+  await sub.unsubscribe();
+}
+
+/** After login, make sure this device's subscription belongs to whoever is logged in now. */
+async function syncPush() {
+  if (!push.supported || Notification.permission !== 'granted') return;
+  const sub = await pushSubscription().catch(() => null);
+  if (sub) await POST('/api/push/subscribe', { subscription: sub.toJSON() }).catch(() => {});
+}
+
+/** A dismissible prompt to switch notifications on, shown on the home screens. */
+function pushBanner() {
+  if (localStorage.getItem('bod_push_dismissed')) return '';
+  const parent = state.me.role === 'parent';
+  const why = parent ? 'Get a ping when a claim comes in, plus reminders about what you still owe.'
+    : 'Get a ping when your claims are approved and when you get paid.';
+  if (push.isIOS && !push.standalone) {
+    return html`<div class="banner" id="push-banner"><span class="banner-icon" aria-hidden="true">🔔</span>
+      <div class="grow"><b>Want notifications?</b> ${why}<br><span class="small">On iPhone/iPad: tap <b>Share</b> → <b>Add to Home Screen</b>, then open Bank of Dad from your Home Screen.</span></div>
+      <button class="close" data-dismiss-push aria-label="Dismiss">×</button></div>`;
+  }
+  if (!push.supported || Notification.permission !== 'default') return '';
+  return html`<div class="banner" id="push-banner"><span class="banner-icon" aria-hidden="true">🔔</span>
+    <div class="grow"><b>Turn on notifications?</b> ${why}</div>
+    <button class="btn primary small" data-enable-push>Turn on</button>
+    <button class="close" data-dismiss-push aria-label="Dismiss">×</button></div>`;
+}
+function wirePushBanner(root) {
+  root.addEventListener('click', async (e) => {
+    if (e.target.closest('[data-dismiss-push]')) {
+      localStorage.setItem('bod_push_dismissed', '1');
+      $('#push-banner')?.remove();
+    }
+    const btn = e.target.closest('[data-enable-push]');
+    if (btn) {
+      await busy(btn, async () => {
+        await enablePush();
+        $('#push-banner')?.remove();
+        toast('Notifications are on 🔔');
+      });
+    }
+  });
+}
+
 const LOGO = `<svg viewBox="0 0 64 64" aria-hidden="true"><path d="M32 9 8 22v5h48v-5L32 9Z" fill="#c99a2e"/><circle cx="32" cy="19" r="3.2" fill="#14532d"/><g fill="currentColor"><rect x="13" y="30" width="7" height="18" rx="1.5"/><rect x="28.5" y="30" width="7" height="18" rx="1.5"/><rect x="44" y="30" width="7" height="18" rx="1.5"/></g><rect x="8" y="50" width="48" height="6" rx="1.5" fill="#c99a2e"/></svg>`;
 
 // ---------------------------------------------------------------------------
@@ -158,8 +252,22 @@ const ROUTES = [
   { re: /^\/account$/, view: viewAccount },
 ];
 
+// Renders run one at a time; a navigation during a render queues one more pass, so the
+// page on screen always matches the latest URL even if an earlier view loaded slowly.
+let rendering = null;
+let renderAgain = false;
+function render() {
+  if (rendering) { renderAgain = true; return rendering; }
+  rendering = (async () => {
+    try {
+      do { renderAgain = false; await renderOnce(); } while (renderAgain);
+    } finally { rendering = null; }
+  })();
+  return rendering;
+}
+
 let renderSeq = 0;
-async function render() {
+async function renderOnce() {
   const seq = ++renderSeq;
   const path = currentPath();
   const route = ROUTES.find((r) => r.re.test(path));
@@ -171,7 +279,9 @@ async function render() {
   if (route.public && state.me) { go('/'); return; }
   await renderChrome(path);
   if (seq !== renderSeq) return;
-  const main = $('#main');
+  // A fresh <main> for every page, so event listeners from the previous page don't pile up.
+  const main = $('#main').cloneNode(false);
+  $('#main').replaceWith(main);
   try {
     await route.view(...path.match(route.re).slice(1));
   } catch (e) {
@@ -202,7 +312,7 @@ async function renderChrome(path) {
     <header class="topbar"><div class="topbar-inner">
       <a class="logo" href="#/">${raw(LOGO)}<span>Bank of Dad<small>${me.family.name}</small></span></a>
       <span class="spacer"></span>
-      <div class="who"><a class="name" href="#/account" title="My account">${me.name}</a>
+      <div class="who"><a class="account-link" href="#/account" title="My account and notifications"><span aria-hidden="true">⚙️</span><span class="name">${me.name}</span></a>
         <button class="btn small" data-logout>Log out</button></div>
     </div></header>
     <nav class="tabs" aria-label="Main"><div class="tabs-inner">
@@ -210,6 +320,8 @@ async function renderChrome(path) {
         <span aria-hidden="true">${icon}</span>${label}${count ? html`<span class="badge" aria-label="${count} waiting">${count}</span>` : ''}</a>`)}
     </div></nav>`.s;
   $('[data-logout]', chrome).addEventListener('click', async () => {
+    const sub = await pushSubscription().catch(() => null);
+    if (sub) await POST('/api/push/unsubscribe', { endpoint: sub.endpoint }).catch(() => {});
     await POST('/api/logout').catch(() => {});
     state.me = null;
     go('/login');
@@ -243,6 +355,7 @@ async function viewLogin() {
       try {
         await POST('/api/login', { username: f.get('username'), password: f.get('password') });
         await loadMe();
+        syncPush();
         go('/');
       } catch (err) { $('#err').textContent = err.message; }
     });
@@ -353,6 +466,7 @@ async function viewKidHome() {
   main.innerHTML = html`
     <div class="page-head"><h1>${greeting}, ${state.me.name} 👋</h1><span class="spacer"></span>
       <a class="btn primary big" href="#/new">➕ New claim</a></div>
+    ${pushBanner()}
     <div class="grid grid-tiles">
       <div class="tile hero"><div class="label">Owed to you</div><div class="value num">${money(bal?.owed || 0)}</div><div class="sub">${bal?.owed_count || 0} approved, not paid yet</div></div>
       <div class="tile"><div class="label">Waiting for approval</div><div class="value num">${money(bal?.pending || 0)}</div><div class="sub">${bal?.pending_count || 0} claim${bal?.pending_count === 1 ? '' : 's'}</div></div>
@@ -377,7 +491,10 @@ async function viewKidHome() {
     draw();
   });
   wireClaimClicks($('#claims'));
+  wirePushBanner(main);
 }
+
+const ENTRY_MODE_KEY = 'bod_entry_mode';
 
 async function viewClaimForm(id) {
   const parent = state.me.role === 'parent';
@@ -389,32 +506,126 @@ async function viewClaimForm(id) {
   }
   let receipt; // undefined = unchanged, null = remove, string = new data URL
   let category = existing?.category || 'Food & snacks';
+  // Kids start in photo mode the first time; after that we remember their choice on this device.
+  let mode = existing ? 'type' : (localStorage.getItem(ENTRY_MODE_KEY) || (parent ? 'type' : 'photo'));
+  let scanned = false;
   const preselect = new URLSearchParams(location.hash.split('?')[1] || '').get('child');
   $('#main').innerHTML = html`
     <div class="page-head"><h1>${existing ? 'Edit claim' : 'New claim'}</h1></div>
-    <form class="card" id="claim-form" novalidate>
+    ${existing ? '' : html`<div class="segmented" role="group" aria-label="How do you want to add it?">
+      <button type="button" data-mode="photo" aria-pressed="${mode === 'photo'}"><span aria-hidden="true">📷</span> Snap the receipt</button>
+      <button type="button" data-mode="type" aria-pressed="${mode === 'type'}"><span aria-hidden="true">⌨️</span> Type it in</button>
+    </div>`}
+    <section class="card capture ${mode === 'photo' ? '' : 'hidden'}" id="capture">
+      <div id="capture-start">
+        <p class="capture-lead">Take a photo of your receipt and we'll fill in the details for you.</p>
+        <label class="btn primary big block capture-btn" for="cam">📷 Take a photo</label>
+        <input id="cam" class="visually-hidden" type="file" accept="image/*" capture="environment">
+        <label class="btn block" for="lib">🖼️ Choose from my photos</label>
+        <input id="lib" class="visually-hidden" type="file" accept="image/*">
+        <p class="hint">Lay it flat, in good light, with the whole receipt in the picture.</p>
+      </div>
+      <div id="capture-result" class="hidden">
+        <div class="row capture-row"><img id="capture-img" class="receipt-thumb" alt="Your receipt">
+          <div class="grow"><p id="scan-status" class="scan-status" role="status"></p>
+            <button type="button" class="btn small" id="retake">🔄 Use a different photo</button></div></div>
+      </div>
+    </section>
+    <form class="card ${mode === 'photo' ? 'hidden' : ''} mt" id="claim-form" novalidate>
       ${parent && !existing ? html`<div class="field"><label for="child">Who is this for?</label><select id="child" name="child_id">${children.map((c) => html`<option value="${c.child_id}" ${raw(String(c.child_id) === preselect ? 'selected' : '')}>${c.name}</option>`)}</select></div>` : ''}
-      <div class="field"><label for="desc">What did you buy?</label><input id="desc" name="description" maxlength="120" required placeholder="e.g. Bus ticket to school" value="${existing?.description || ''}"></div>
+      <div class="field"><label for="desc">What did you buy?</label><input id="desc" name="description" maxlength="120" required placeholder="e.g. Bus ticket to school" value="${existing?.description || ''}"><div class="hint" id="desc-hint"></div></div>
       <div class="inline-fields">
-        <div class="field"><label for="amt">How much?</label><div class="money-input"><span>${currencySymbol()}</span><input id="amt" name="amount" inputmode="decimal" required placeholder="0.00" value="${existing ? existing.amount.toFixed(2) : ''}"></div></div>
-        <div class="field"><label for="date">When?</label><input id="date" name="spent_on" type="date" max="${todayISO()}" value="${existing?.spent_on || todayISO()}"></div>
+        <div class="field"><label for="amt">How much?</label><div class="money-input"><span>${currencySymbol()}</span><input id="amt" name="amount" inputmode="decimal" required placeholder="0.00" value="${existing ? existing.amount.toFixed(2) : ''}"></div><div class="hint" id="amt-hint"></div></div>
+        <div class="field"><label for="date">When?</label><input id="date" name="spent_on" type="date" max="${todayISO()}" value="${existing?.spent_on || todayISO()}"><div class="hint" id="date-hint"></div></div>
       </div>
       <div class="field"><label id="cat-label">What kind of thing?</label>
         <div class="chips" role="group" aria-labelledby="cat-label" id="cats">${state.categories.map((c) => html`<button type="button" class="chip" data-cat="${c}" aria-pressed="${c === category}">${CAT_EMOJI[c] || ''} ${c}</button>`)}</div></div>
       <div class="field"><label for="notes">Anything else? <span class="muted">(optional)</span></label><textarea id="notes" name="notes" maxlength="1000" placeholder="Where, why, who with…">${existing?.notes || ''}</textarea></div>
-      <div class="field"><label for="rcpt">Receipt photo <span class="muted">(optional, but it helps!)</span></label>
+      <div class="field" id="rcpt-field"><label for="rcpt">Receipt photo <span class="muted">(optional, but it helps!)</span></label>
         <input id="rcpt" type="file" accept="image/*">
         <div id="rcpt-preview" class="row"></div></div>
       <p class="error-text" id="err"></p>
       <div class="row"><button class="btn primary big">${existing ? 'Save changes' : 'Send to the Bank'}</button>
         <a class="btn big" href="#${parent ? '/claims' : '/home'}">Cancel</a></div>
     </form>`.s;
+
+  const form = $('#claim-form');
   const preview = $('#rcpt-preview');
+  const setCategory = (cat) => {
+    category = cat;
+    $$('#cats .chip').forEach((c) => c.setAttribute('aria-pressed', String(c.dataset.cat === cat)));
+  };
   const showPreview = (src) => {
     preview.innerHTML = src ? html`<img class="receipt-thumb" src="${src}" alt="Receipt preview"><button type="button" class="btn small danger" id="rm-rcpt">Remove</button>`.s : '';
     $('#rm-rcpt')?.addEventListener('click', () => { receipt = null; $('#rcpt').value = ''; showPreview(null); });
   };
   showPreview(existing?.receipt_url);
+
+  function setMode(next) {
+    mode = next;
+    localStorage.setItem(ENTRY_MODE_KEY, mode);
+    $$('[data-mode]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
+    $('#capture').classList.toggle('hidden', mode !== 'photo');
+    form.classList.toggle('hidden', mode === 'photo' && !scanned);
+    $('#rcpt-field').classList.toggle('hidden', mode === 'photo' && scanned);
+    if (mode === 'type') { showPreview(receipt || null); $('#desc').focus(); }
+  }
+  $$('[data-mode]').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
+
+  // Fill a field from the receipt unless the kid has already typed their own value.
+  const autoFill = (input, value) => {
+    if (value == null || value === '') return false;
+    if (input.value && input.value !== input.dataset.auto && input.value !== input.defaultValue) return false;
+    input.value = value;
+    input.dataset.auto = value;
+    return true;
+  };
+
+  async function handlePhoto(file) {
+    if (!file) return;
+    let dataUrl;
+    try { dataUrl = await readReceipt(file); } catch (err) { fail(err); return; }
+    receipt = dataUrl;
+    $('#capture-start').classList.add('hidden');
+    $('#capture-result').classList.remove('hidden');
+    $('#capture-img').src = dataUrl;
+    const status = $('#scan-status');
+    status.className = 'scan-status working';
+    status.textContent = '🔎 Reading your receipt…';
+    ['#desc-hint', '#amt-hint', '#date-hint'].forEach((h) => { $(h).textContent = ''; });
+    let found = null;
+    try {
+      found = await POST('/api/receipts/scan', { image: dataUrl });
+    } catch (err) {
+      status.className = 'scan-status warn';
+      status.textContent = `${err.message.includes('switched off') ? 'Receipt reading is switched off.' : "We couldn't read that one."} Your photo is attached. Just fill in the details below.`;
+    }
+    if (found) {
+      const got = [];
+      if (autoFill($('#desc'), found.merchant)) got.push('shop');
+      if (found.amount != null && autoFill($('#amt'), found.amount.toFixed(2))) got.push('total');
+      if (found.date && autoFill($('#date'), found.date)) got.push('date');
+      if (found.category) setCategory(found.category);
+      if (found.amount == null) $('#amt-hint').textContent = "Couldn't spot the total. Please type it in.";
+      else if (!found.amount_sure) $('#amt-hint').textContent = 'Best guess. Please check this matches the total.';
+      if (!found.merchant) $('#desc-hint').textContent = 'What was it? e.g. "Lunch at Greggs"';
+      if (!found.date) $('#date-hint').textContent = "Couldn't spot a date, so we've used today.";
+      status.className = got.length ? 'scan-status ok' : 'scan-status warn';
+      status.textContent = got.length
+        ? `✨ Found the ${got.join(', ').replace(/, ([^,]*)$/, ' and $1')}. Check it's right, then send it.`
+        : "We couldn't make out the details, but your photo is attached. Please fill them in below.";
+    }
+    scanned = true;
+    setMode('photo');
+    (found?.merchant && found?.amount != null ? $('form button.primary') : (found?.merchant ? $('#amt') : $('#desc'))).focus();
+  }
+  $('#cam').addEventListener('change', (e) => { handlePhoto(e.target.files[0]); e.target.value = ''; });
+  $('#lib').addEventListener('change', (e) => { handlePhoto(e.target.files[0]); e.target.value = ''; });
+  $('#retake').addEventListener('click', () => {
+    $('#capture-start').classList.remove('hidden');
+    $('#capture-result').classList.add('hidden');
+  });
+
   $('#rcpt').addEventListener('change', async (e) => {
     const file = e.target.files[0];
     if (!file) return;
@@ -422,14 +633,12 @@ async function viewClaimForm(id) {
   });
   $('#cats').addEventListener('click', (e) => {
     const chip = e.target.closest('[data-cat]');
-    if (!chip) return;
-    category = chip.dataset.cat;
-    $$('#cats .chip').forEach((c) => c.setAttribute('aria-pressed', String(c === chip)));
+    if (chip) setCategory(chip.dataset.cat);
   });
-  if (!existing) $('#desc').focus();
-  $('#claim-form').addEventListener('submit', async (e) => {
+  if (!existing && mode === 'type') $('#desc').focus();
+  form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const f = Object.fromEntries(new FormData(e.target));
+    const f = Object.fromEntries(new FormData(form));
     const body = { description: f.description, amount: f.amount, spent_on: f.spent_on, notes: f.notes, category };
     if (f.child_id) body.child_id = Number(f.child_id);
     if (receipt !== undefined) body.receipt = receipt;
@@ -454,6 +663,7 @@ async function viewReview() {
     <div class="page-head"><h1>To review</h1><span class="muted">${claims.length} waiting</span><span class="spacer"></span>
       <a class="btn" href="#/new">➕ Log a claim for a child</a>
       ${claims.length > 1 ? html`<button class="btn good" id="approve-all">✔ Approve all</button>` : ''}</div>
+    ${pushBanner()}
     ${claims.length ? '' : html`<div class="card empty"><div class="big">🎉</div><p>All caught up. Nothing waiting for approval.</p></div>`}
     <div id="queue">${claims.map((e) => html`
       <article class="card review" data-id="${e.id}">
@@ -474,6 +684,7 @@ async function viewReview() {
       </article>`)}</div>`.s;
   const queue = $('#queue');
   wireClaimClicks(queue, render);
+  wirePushBanner(main);
   queue.addEventListener('click', async (ev) => {
     const zoom = ev.target.closest('[data-zoom]');
     if (zoom) { modal(html`${modalHead('Receipt')}<img class="receipt-full" src="${zoom.dataset.zoom}" alt="Receipt">`.s); return; }
@@ -762,7 +973,42 @@ async function viewFamily() {
         <form id="fam-form"><div class="field"><label for="fam-name">Family name</label><input id="fam-name" name="name" value="${fam.name}" maxlength="80"></div>
           <div class="field"><label for="fam-cur">Currency</label><select id="fam-cur" name="currency">${state.currencies.map((c) => html`<option ${raw(c === fam.currency ? 'selected' : '')}>${c}</option>`)}</select></div>
           <button class="btn primary">Save</button></form></section>
+      <section class="card"><h2>🔔 Balance reminders</h2>
+        <p class="small muted">A push notification about money still owed and claims waiting for review. It only goes out if something is outstanding. Parents and kids can each switch reminders off on their own account page.</p>
+        <form id="rem-form">
+          <div class="field"><label for="rem-freq">How often</label><select id="rem-freq" name="frequency">
+            ${[['off', 'Off'], ['daily', 'Every day'], ['weekly', 'Once a week']].map(([v, l]) => html`<option value="${v}" ${raw(v === fam.reminders.frequency ? 'selected' : '')}>${l}</option>`)}</select></div>
+          <div class="inline-fields">
+            <div class="field" id="rem-day-field"><label for="rem-day">Day</label><select id="rem-day" name="weekday">
+              ${['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map((d, i) => html`<option value="${i}" ${raw(i === fam.reminders.weekday ? 'selected' : '')}>${d}</option>`)}</select></div>
+            <div class="field"><label for="rem-hour">Time</label><select id="rem-hour" name="hour">
+              ${Array.from({ length: 24 }, (_, h) => html`<option value="${h}" ${raw(h === fam.reminders.hour ? 'selected' : '')}>${String(h).padStart(2, '0')}:00</option>`)}</select></div>
+          </div>
+          <div class="row"><button class="btn primary">Save</button><button type="button" class="btn" id="rem-now">Send reminders now</button></div>
+        </form></section>
     </div>`.s;
+  const syncRemFields = () => {
+    const f = $('#rem-freq').value;
+    $('#rem-day-field').classList.toggle('hidden', f !== 'weekly');
+    $('#rem-hour').disabled = f === 'off';
+  };
+  syncRemFields();
+  $('#rem-freq').addEventListener('change', syncRemFields);
+  $('#rem-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.target));
+    await busy(e.submitter, async () => {
+      await PATCH('/api/family', { reminders: { frequency: $('#rem-freq').value, hour: Number($('#rem-hour').value), weekday: Number(f.weekday) } });
+      toast('Reminder schedule saved');
+    });
+  });
+  $('#rem-now').addEventListener('click', async (e) => {
+    await busy(e.target, async () => {
+      const r = await POST('/api/reminders/send');
+      const n = r.parents + r.kids;
+      toast(n ? `Sent ${n} reminder${n === 1 ? '' : 's'}` : 'Nothing sent: either nothing is outstanding, or nobody has notifications on yet.');
+    });
+  });
   main.addEventListener('click', (e) => {
     const add = e.target.closest('[data-add]');
     const edit = e.target.closest('[data-edit]');
@@ -823,7 +1069,9 @@ async function viewAccount() {
         <div class="field"><label for="new-pw">New</label><input id="new-pw" name="password" type="password" autocomplete="new-password"></div>
         <p class="error-text" id="err"></p>
         <button class="btn primary">Change</button>
-      </form></div>`.s;
+      </form></div>
+    <div class="card" id="notif-card"><h2>🔔 Notifications</h2><p class="muted">Loading…</p></div>`.s;
+  drawNotificationSettings();
   $('#pw-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     await busy(e.submitter, async () => {
@@ -835,6 +1083,48 @@ async function viewAccount() {
       } catch (err) { $('#err').textContent = err.message; }
     });
   });
+}
+
+async function drawNotificationSettings() {
+  const card = $('#notif-card');
+  if (!card) return;
+  const parent = state.me.role === 'parent';
+  const [cfg, sub] = await Promise.all([GET('/api/push/config'), pushSubscription().catch(() => null)]);
+  const on = !!sub && push.supported && Notification.permission === 'granted';
+  const kinds = parent
+    ? [['new_claims', 'New claims from the kids'], ['reminders', 'Reminders about balances outstanding']]
+    : [['decisions', 'When my claims are approved or declined'], ['payments', 'When I get paid'], ['reminders', "Reminders when I'm owed money"]];
+  let deviceStatus;
+  if (!push.supported) {
+    deviceStatus = push.isIOS && !push.standalone
+      ? html`<p>To get notifications on iPhone or iPad, tap <b>Share</b> → <b>Add to Home Screen</b>, then open Bank of Dad from your Home Screen and come back here.</p>`
+      : html`<p class="muted">This browser doesn't support notifications. Try Chrome, Edge, Firefox or Safari.</p>`;
+  } else if (Notification.permission === 'denied') {
+    deviceStatus = html`<p>Notifications are <b>blocked</b> for this site. Allow them in your browser or phone settings, then reload.</p>`;
+  } else {
+    deviceStatus = html`<div class="row"><span class="pill ${on ? 'paid' : 'pending'}">${on ? '✔ On for this device' : 'Off for this device'}</span>
+      ${on ? html`<button class="btn small" data-push="test">Send a test</button><button class="btn small danger" data-push="off">Turn off here</button>`
+        : html`<button class="btn primary" data-push="on">🔔 Turn on for this device</button>`}</div>`;
+  }
+  card.innerHTML = html`<h2>🔔 Notifications</h2>${deviceStatus}
+    <p class="small muted">${cfg.devices ? `You have notifications on ${cfg.devices} device${cfg.devices === 1 ? '' : 's'}.` : 'No devices set up yet.'} Turn them on separately on each phone or computer you use.</p>
+    <h3>Tell me about</h3>
+    <div id="prefs">${kinds.map(([k, label]) => html`<label class="check"><input type="checkbox" data-pref="${k}" ${raw(cfg.prefs[k] ? 'checked' : '')}> ${label}</label>`)}</div>`.s;
+  card.onclick = async (e) => {
+    const btn = e.target.closest('[data-push]');
+    if (!btn) return;
+    await busy(btn, async () => {
+      if (btn.dataset.push === 'on') { await enablePush(); toast('Notifications are on 🔔'); }
+      if (btn.dataset.push === 'off') { await disablePush(); toast('Notifications off for this device'); }
+      if (btn.dataset.push === 'test') { await POST('/api/push/test'); toast('Sent. It should pop up in a moment.'); return; }
+      await drawNotificationSettings();
+    });
+  };
+  card.onchange = async (e) => {
+    const box = e.target.closest('[data-pref]');
+    if (!box) return;
+    await busy(box, async () => { await PATCH('/api/me/notifications', { [box.dataset.pref]: box.checked }); toast('Saved'); });
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -849,7 +1139,12 @@ async function loadMe() {
   Object.assign(state, { me: d.me, categories: d.categories, methods: d.paymentMethods, currencies: d.currencies });
 }
 
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch((err) => console.warn('Service worker not registered', err));
+}
+
 (async () => {
   await loadMe();
   render();
+  syncPush();
 })();

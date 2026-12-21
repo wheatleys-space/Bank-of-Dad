@@ -61,6 +61,30 @@ CREATE TABLE IF NOT EXISTS expenses (
   updated_at            TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  id              INTEGER PRIMARY KEY,
+  user_id         INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  endpoint        TEXT NOT NULL UNIQUE,
+  p256dh          TEXT NOT NULL,
+  auth            TEXT NOT NULL,
+  user_agent      TEXT,
+  created_at      TEXT NOT NULL DEFAULT (datetime('now')),
+  last_success_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS notify_prefs (
+  user_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  new_claims INTEGER NOT NULL DEFAULT 1,
+  decisions  INTEGER NOT NULL DEFAULT 1,
+  payments   INTEGER NOT NULL DEFAULT 1,
+  reminders  INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_expenses_family_status ON expenses(family_id, status);
 CREATE INDEX IF NOT EXISTS idx_expenses_child ON expenses(child_id);
 CREATE INDEX IF NOT EXISTS idx_payments_child ON payments(child_id);
@@ -71,7 +95,18 @@ function openDb(file) {
   const db = new DatabaseSync(file);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
   db.exec(SCHEMA);
+  migrate(db);
   return db;
+}
+
+/** Add columns introduced after the first release to existing databases. */
+function migrate(db) {
+  const has = (table, col) => db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col);
+  const add = (table, col, def) => { if (!has(table, col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`); };
+  add('families', 'reminder_frequency', "TEXT NOT NULL DEFAULT 'weekly'");
+  add('families', 'reminder_hour', 'INTEGER NOT NULL DEFAULT 18');
+  add('families', 'reminder_weekday', 'INTEGER NOT NULL DEFAULT 0');
+  add('families', 'last_reminder_on', 'TEXT');
 }
 
 /** Run fn inside a transaction; rolls back if it throws. */

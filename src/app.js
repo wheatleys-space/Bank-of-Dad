@@ -5,6 +5,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { openDb, tx } = require('./db');
 const auth = require('./auth');
+const { createNotifier, PREF_KEYS } = require('./notify');
+const receipt = require('./receipt');
 
 const CATEGORIES = [
   'Food & snacks', 'Transport', 'School', 'Clothes', 'Entertainment',
@@ -17,7 +19,7 @@ const MAX_RECEIPT_BYTES = 5 * 1024 * 1024;
 const COOKIE = 'bod_session';
 
 class HttpError extends Error {
-  constructor(status, message) { super(message); this.status = status; }
+  constructor(status, message) { super(message); this.status = status; this.expose = true; }
 }
 const bad = (msg) => new HttpError(400, msg);
 
@@ -57,9 +59,38 @@ function username(v) {
 }
 const today = () => new Date().toISOString().slice(0, 10);
 
-function createApp({ dbFile = path.join(__dirname, '..', 'data', 'bank-of-dad.db'), dataDir } = {}) {
+function createApp({
+  dbFile = path.join(__dirname, '..', 'data', 'bank-of-dad.db'), dataDir,
+  pushSender, receiptReader, scheduler = false, log = console,
+} = {}) {
   const db = openDb(dbFile);
-  const receiptDir = path.join(dataDir || (dbFile === ':memory:' ? fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'bod-')) : path.dirname(dbFile)), 'receipts');
+
+  // ---------- push notifications (Web Push / VAPID) ----------
+  const webpush = require('web-push');
+  function vapidKeys() {
+    if (process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY) {
+      return { publicKey: process.env.VAPID_PUBLIC_KEY, privateKey: process.env.VAPID_PRIVATE_KEY };
+    }
+    const row = db.prepare("SELECT value FROM app_settings WHERE key = 'vapid'").get();
+    if (row) return JSON.parse(row.value);
+    const keys = webpush.generateVAPIDKeys();
+    db.prepare("INSERT INTO app_settings (key, value) VALUES ('vapid', ?)").run(JSON.stringify(keys));
+    return keys;
+  }
+  const vapid = vapidKeys();
+  const vapidSubject = process.env.VAPID_SUBJECT || 'mailto:bank-of-dad@example.com';
+  const sender = pushSender || ((sub, payload) => webpush.sendNotification(sub, payload, {
+    TTL: 24 * 3600, urgency: 'normal',
+    vapidDetails: { subject: vapidSubject, publicKey: vapid.publicKey, privateKey: vapid.privateKey },
+  }));
+  const notifier = createNotifier({ db, sender, log });
+  if (scheduler) notifier.start();
+  const fireAndForget = (p) => Promise.resolve(p).catch((err) => log.error?.('Notification failed', err));
+
+  const readReceiptText = receiptReader || ((buf) => receipt.ocr(buf));
+  const ocrEnabled = process.env.RECEIPT_OCR !== 'off';
+
+  const receiptDir = path.resolve(dataDir || (dbFile === ':memory:' ? fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'bod-')) : path.dirname(dbFile)), 'receipts');
   fs.mkdirSync(receiptDir, { recursive: true });
   const limiter = auth.makeLoginLimiter();
 
@@ -223,7 +254,11 @@ function createApp({ dbFile = path.join(__dirname, '..', 'data', 'bank-of-dad.db
     const members = db.prepare(`SELECT id, role, name, username, active, created_at FROM users
       WHERE family_id = ? ${req.user.role === 'child' ? "AND role = 'parent' AND active = 1" : ''}
       ORDER BY role DESC, name`).all(req.user.family_id);
-    res.json({ name: req.user.family_name, currency: req.user.currency, members: members.map((m) => ({ ...m, active: !!m.active })) });
+    const f = db.prepare('SELECT reminder_frequency, reminder_hour, reminder_weekday FROM families WHERE id = ?').get(req.user.family_id);
+    res.json({
+      name: req.user.family_name, currency: req.user.currency, members: members.map((m) => ({ ...m, active: !!m.active })),
+      reminders: { frequency: f.reminder_frequency, hour: f.reminder_hour, weekday: f.reminder_weekday },
+    });
   });
 
   app.patch('/api/family', requireParent, (req, res) => {
@@ -231,8 +266,18 @@ function createApp({ dbFile = path.join(__dirname, '..', 'data', 'bank-of-dad.db
     const name = b.name !== undefined ? str(b.name, 'Family name', { max: 80 }) : req.user.family_name;
     const currency = b.currency !== undefined ? b.currency : req.user.currency;
     if (!CURRENCIES.includes(currency)) throw bad('Unsupported currency');
-    db.prepare('UPDATE families SET name = ?, currency = ? WHERE id = ?').run(name, currency, req.user.family_id);
-    res.json({ name, currency });
+    const cur = db.prepare('SELECT reminder_frequency, reminder_hour, reminder_weekday FROM families WHERE id = ?').get(req.user.family_id);
+    const rem = b.reminders || {};
+    const frequency = rem.frequency !== undefined ? rem.frequency : cur.reminder_frequency;
+    if (!['off', 'daily', 'weekly'].includes(frequency)) throw bad('Reminders must be off, daily or weekly');
+    const hour = rem.hour !== undefined ? Number(rem.hour) : cur.reminder_hour;
+    if (!Number.isInteger(hour) || hour < 0 || hour > 23) throw bad('Reminder hour must be 0–23');
+    const weekday = rem.weekday !== undefined ? Number(rem.weekday) : cur.reminder_weekday;
+    if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6) throw bad('Reminder day must be 0–6');
+    const scheduleChanged = frequency !== cur.reminder_frequency || hour !== cur.reminder_hour || weekday !== cur.reminder_weekday;
+    db.prepare(`UPDATE families SET name = ?, currency = ?, reminder_frequency = ?, reminder_hour = ?, reminder_weekday = ?
+      ${scheduleChanged ? ', last_reminder_on = NULL' : ''} WHERE id = ?`).run(name, currency, frequency, hour, weekday, req.user.family_id);
+    res.json({ name, currency, reminders: { frequency, hour, weekday } });
   });
 
   app.post('/api/members', requireParent, (req, res) => {
@@ -302,10 +347,12 @@ function createApp({ dbFile = path.join(__dirname, '..', 'data', 'bank-of-dad.db
     const spentOn = isoDate(b.spent_on || today(), 'Date');
     if (spentOn > today()) throw bad("The date can't be in the future");
     const notes = str(b.notes, 'Notes', { max: 1000, required: false });
-    const receipt = b.receipt ? saveReceipt(b.receipt) : null;
+    const receiptFile = b.receipt ? saveReceipt(b.receipt) : null;
     const r = db.prepare(`INSERT INTO expenses (family_id, child_id, description, amount_pence, category, spent_on, notes, receipt_file)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(req.user.family_id, childId, description, amount, category, spentOn, notes, receipt);
-    res.status(201).json(shapeExpense(loadExpense(req, r.lastInsertRowid)));
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(req.user.family_id, childId, description, amount, category, spentOn, notes, receiptFile);
+    const created = loadExpense(req, r.lastInsertRowid);
+    fireAndForget(notifier.claimCreated(created, req.user));
+    res.status(201).json(shapeExpense(created));
   });
 
   app.patch('/api/expenses/:id', requireUser, (req, res) => {
@@ -319,12 +366,12 @@ function createApp({ dbFile = path.join(__dirname, '..', 'data', 'bank-of-dad.db
     const spentOn = b.spent_on !== undefined ? isoDate(b.spent_on, 'Date') : e.spent_on;
     if (spentOn > today()) throw bad("The date can't be in the future");
     const notes = b.notes !== undefined ? str(b.notes, 'Notes', { max: 1000, required: false }) : e.notes;
-    let receipt = e.receipt_file;
-    if (b.receipt === null) receipt = null;
-    else if (b.receipt) receipt = saveReceipt(b.receipt);
+    let receiptFile = e.receipt_file;
+    if (b.receipt === null) receiptFile = null;
+    else if (b.receipt) receiptFile = saveReceipt(b.receipt);
     db.prepare(`UPDATE expenses SET description = ?, amount_pence = ?, category = ?, spent_on = ?, notes = ?, receipt_file = ?,
-      updated_at = datetime('now') WHERE id = ?`).run(description, amount, category, spentOn, notes, receipt, e.id);
-    if (receipt !== e.receipt_file) removeReceipt(e.receipt_file);
+      updated_at = datetime('now') WHERE id = ?`).run(description, amount, category, spentOn, notes, receiptFile, e.id);
+    if (receiptFile !== e.receipt_file) removeReceipt(e.receipt_file);
     res.json(shapeExpense(loadExpense(req, e.id)));
   });
 
@@ -356,7 +403,9 @@ function createApp({ dbFile = path.join(__dirname, '..', 'data', 'bank-of-dad.db
     } else {
       throw bad('Decision must be approve, reject or reset');
     }
-    res.json(shapeExpense(loadExpense(req, e.id)));
+    const updated = loadExpense(req, e.id);
+    notifier.decisionMade(updated);
+    res.json(shapeExpense(updated));
   });
 
   app.get('/api/receipts/:file', requireUser, (req, res) => {
@@ -424,6 +473,7 @@ function createApp({ dbFile = path.join(__dirname, '..', 'data', 'bank-of-dad.db
       return Number(pid);
     });
     const p = db.prepare('SELECT * FROM payments WHERE id = ?').get(id);
+    fireAndForget(notifier.paymentRecorded(p, ids.length));
     res.status(201).json({ id, child_id: child.id, amount: p.amount_pence / 100, method, reference, paid_on: paidOn, item_count: ids.length });
   });
 
@@ -436,6 +486,72 @@ function createApp({ dbFile = path.join(__dirname, '..', 'data', 'bank-of-dad.db
     });
     res.json({ ok: true });
   });
+
+  // ---------- notifications ----------
+  const asyncRoute = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+
+  app.get('/api/push/config', requireUser, (req, res) => {
+    const devices = db.prepare('SELECT COUNT(*) AS n FROM push_subscriptions WHERE user_id = ?').get(req.user.id).n;
+    res.json({ publicKey: vapid.publicKey, devices, prefs: notifier.prefs(req.user.id) });
+  });
+
+  app.post('/api/push/subscribe', requireUser, (req, res) => {
+    const sub = (req.body || {}).subscription || {};
+    const endpoint = String(sub.endpoint || '');
+    const { p256dh, auth: authKey } = sub.keys || {};
+    if (!/^https:\/\//.test(endpoint) || endpoint.length > 1000 || !p256dh || !authKey) throw bad('Invalid push subscription');
+    db.prepare(`INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, user_agent) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth,
+      user_agent = excluded.user_agent`).run(req.user.id, endpoint, String(p256dh), String(authKey), String(req.headers['user-agent'] || '').slice(0, 300));
+    res.status(201).json({ ok: true });
+  });
+
+  app.post('/api/push/unsubscribe', requireUser, (req, res) => {
+    db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?').run(String((req.body || {}).endpoint || ''), req.user.id);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/push/test', requireUser, asyncRoute(async (req, res) => {
+    const r = await notifier.sendToUsers([req.user.id], {
+      title: '🔔 Bank of Dad notifications are on',
+      body: req.user.role === 'parent' ? "You'll hear about new claims and money you still owe." : "You'll hear when your claims are approved and paid.",
+      url: '/#/account', tag: 'test',
+    });
+    if (!r.sent) throw bad(r.failed ? 'Could not reach this device. Try turning notifications off and on again.' : 'No devices are set up for notifications yet');
+    res.json(r);
+  }));
+
+  app.patch('/api/me/notifications', requireUser, (req, res) => {
+    const cur = notifier.prefs(req.user.id);
+    const b = req.body || {};
+    const next = Object.fromEntries(PREF_KEYS.map((k) => [k, b[k] !== undefined ? (b[k] ? 1 : 0) : (cur[k] ? 1 : 0)]));
+    db.prepare(`INSERT INTO notify_prefs (user_id, new_claims, decisions, payments, reminders) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(user_id) DO UPDATE SET new_claims = excluded.new_claims, decisions = excluded.decisions,
+      payments = excluded.payments, reminders = excluded.reminders`).run(req.user.id, next.new_claims, next.decisions, next.payments, next.reminders);
+    res.json(notifier.prefs(req.user.id));
+  });
+
+  app.post('/api/reminders/send', requireParent, asyncRoute(async (req, res) => {
+    res.json(await notifier.sendReminders(req.user.family_id));
+  }));
+
+  // ---------- receipt reading ----------
+  app.post('/api/receipts/scan', requireUser, asyncRoute(async (req, res) => {
+    if (!ocrEnabled) throw new HttpError(503, 'Receipt reading is switched off on this server');
+    const m = /^data:image\/(?:jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String((req.body || {}).image || ''));
+    if (!m) throw bad('Send a JPEG, PNG or WebP photo');
+    const buf = Buffer.from(m[1], 'base64');
+    if (buf.length > MAX_RECEIPT_BYTES) throw bad('Photo is too large (max 5 MB)');
+    let text;
+    try {
+      text = await readReceiptText(buf);
+    } catch (err) {
+      log.error?.('Receipt OCR failed', err);
+      throw new HttpError(502, "Couldn't read that photo. You can still type the details in.");
+    }
+    const fields = receipt.parseReceipt(text, { monthFirst: req.user.currency === 'USD' });
+    res.json({ ...fields, text: text.slice(0, 4000) });
+  }));
 
   // ---------- analytics ----------
   app.get('/api/analytics', requireUser, (req, res) => {
@@ -523,10 +639,12 @@ function createApp({ dbFile = path.join(__dirname, '..', 'data', 'bank-of-dad.db
     if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'Invalid JSON' });
     const status = err.status || 500;
     if (status >= 500) console.error(err);
-    res.status(status).json({ error: status >= 500 ? 'Something went wrong' : err.message });
+    res.status(status).json({ error: status >= 500 && !err.expose ? 'Something went wrong' : err.message });
   });
 
   app.locals.db = db;
+  app.locals.notifier = notifier;
+  app.locals.close = async () => { notifier.stop(); await receipt.shutdown(); };
   return app;
 }
 

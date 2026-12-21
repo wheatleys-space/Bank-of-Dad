@@ -2,8 +2,13 @@
 
 A small, self-hosted family web app for expense claims:
 
-- **Kids** log what they've spent and want paying back: what it was, how much, a category, the date, notes and an optional receipt photo. They can see what's waiting, approved, paid or declined, and how much they're owed.
+- **Kids** log what they've spent and want paying back, in one of two ways:
+  - **📷 Snap the receipt:** take a photo and the app reads the shop, total, date and category from it. The kid checks the details and sends.
+  - **⌨️ Type it in:** fill in what it was, how much, a category and the date (a photo is optional).
+
+  They can see what's waiting, approved, paid or declined, and how much they're owed.
 - **Parents** review claims (approve, approve a smaller amount, or decline with a note), then **pay up**: pay however you like (bank transfer, cash, pocket money) and tick off which claims that payment covered. Mistakes can be undone.
+- **Push notifications:** parents are notified when a claim comes in. Kids are notified when a claim is approved or declined and when they're paid. A daily or weekly **balances outstanding** reminder goes out at a time you choose.
 - **Insights** show spending per month, by category and by child, plus approval rate, average claim, biggest purchases and what's still owed, for any period. You can export everything to CSV.
 
 It works on phones. Open it in the browser and use "Add to Home Screen" to get an app icon.
@@ -40,8 +45,24 @@ npm test
 | `PORT`     | `3000`    | Port to listen on                                            |
 | `HOST`     | `0.0.0.0` | Interface to bind                                            |
 | `DATA_DIR` | `./data`  | Where the SQLite database and receipt photos are stored      |
+| `TZ`       | system    | Time zone for scheduled reminders, e.g. `Europe/London`      |
+| `VAPID_SUBJECT` | `mailto:bank-of-dad@example.com` | Contact address sent to push services. Set this to your own email address |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | generated | Push keys. Generated on first run and stored in the database unless you set them |
+| `RECEIPT_OCR` | on     | Set to `off` to disable reading receipt photos               |
 
-**Back up `DATA_DIR`.** It holds everything.
+**Back up `DATA_DIR`.** It holds everything, including the push notification keys. If the keys are lost, everyone has to turn notifications on again.
+
+## Notifications
+
+Each person turns notifications on per device: on their account page (⚙️ at the top), or from the prompt on their home screen. On the same page they can choose which notifications they get. Parents set the reminder schedule on the **Family** page and can send reminders immediately.
+
+- **Push notifications need HTTPS** (plain `http://localhost` also works for testing). If the family uses it over the internet, put it behind HTTPS. A home-network-only setup over plain `http://192.168…` can't use push.
+- **iPhone/iPad** (iOS 16.4+): open the site in Safari, tap **Share → Add to Home Screen**, open Bank of Dad from the Home Screen icon, then turn on notifications. Apple only allows web push for installed apps.
+- **Android, Windows, Mac, Linux:** Chrome, Edge, Firefox and Safari all work directly.
+
+## Receipt reading
+
+Receipt photos are read **on your own server** with [Tesseract](https://github.com/naptha/tesseract.js) OCR. Photos never go to a third-party service and no API key is needed. A typical photo takes about a second to read (longer on a Raspberry Pi). The app pulls out the shop name, the total (it prefers "Total" or "Amount due" over subtotals and VAT), the date and a likely category. Anything it can't find is flagged for the kid to type in. It does best with flat, well-lit photos of printed receipts. Handwritten receipts won't read.
 
 ## Running it for the family
 
@@ -53,11 +74,11 @@ To use it from everyone's phones, run it somewhere they can all reach:
 ## How it works
 
 - `server.js` is the entry point. `src/app.js` holds the Express API and `src/db.js` the SQLite schema.
-- `public/` is a dependency-free single-page front end (vanilla JS modules, hand-drawn SVG charts).
+- `src/notify.js` sends Web Push notifications and runs the reminder scheduler. `src/receipt.js` does the receipt OCR and parsing.
+- `public/` is a dependency-free single-page front end (vanilla JS modules, hand-drawn SVG charts). `public/sw.js` is the service worker that shows notifications.
 - Amounts are stored as integer pennies. A claim moves through **pending → approved / declined → paid**. A payment groups one or more approved claims. Undoing a payment sets those claims back to approved.
 - Security: passwords are hashed with scrypt, sessions use HttpOnly cookies, login attempts are rate-limited, kids can only see their own claims, writes must be JSON, there is a strict Content-Security-Policy, and receipts are only served to the family.
 
 ## Not included (yet)
 
 - **Real money movement.** The app records that you paid and how you paid. It doesn't connect to your bank. Adding that would need an Open Banking payment provider.
-- Notifications (e.g. an email when a claim arrives).
