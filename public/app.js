@@ -1,0 +1,855 @@
+import { columnChart, barChart, swatch } from './charts.js';
+
+// ---------------------------------------------------------------------------
+// Tiny helpers
+// ---------------------------------------------------------------------------
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+class Raw { constructor(s) { this.s = s; } toString() { return this.s; } }
+const raw = (s) => new Raw(s);
+const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ESC[c]);
+const flat = (v) => (v == null || v === false ? '' : Array.isArray(v) ? v.map(flat).join('') : v instanceof Raw ? v.s : esc(v));
+/** Tagged template that HTML-escapes every interpolation unless wrapped in raw()/html``. */
+function html(strings, ...vals) {
+  let out = strings[0];
+  vals.forEach((v, i) => { out += flat(v) + strings[i + 1]; });
+  return raw(out);
+}
+
+const state = { me: null, categories: [], methods: [], currencies: [], children: [], pendingCount: 0 };
+
+const CAT_EMOJI = {
+  'Food & snacks': '🍔', Transport: '🚌', School: '📚', Clothes: '👕', Entertainment: '🎬',
+  Gifts: '🎁', 'Hobbies & sport': '⚽', 'Tech & games': '🎮', Toiletries: '🧴', Other: '🧾',
+};
+const STATUS = {
+  pending: { label: 'Waiting', icon: '⏳' },
+  approved: { label: 'Approved', icon: '✔' },
+  paid: { label: 'Paid', icon: '💷' },
+  rejected: { label: 'Not approved', icon: '✖' },
+};
+const pill = (s) => html`<span class="pill ${s}"><span aria-hidden="true">${STATUS[s].icon}</span>${STATUS[s].label}</span>`;
+
+const todayISO = () => {
+  const d = new Date();
+  return new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+};
+const isoOf = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+
+function money(v, compact = false) {
+  const currency = state.me?.family.currency || 'GBP';
+  const opts = { style: 'currency', currency };
+  if (compact) Object.assign(opts, { maximumFractionDigits: v >= 100 || v === 0 ? 0 : 2, minimumFractionDigits: 0 });
+  return new Intl.NumberFormat(undefined, opts).format(v);
+}
+const currencySymbol = () => {
+  const parts = new Intl.NumberFormat(undefined, { style: 'currency', currency: state.me?.family.currency || 'GBP' }).formatToParts(0);
+  return parts.find((p) => p.type === 'currency')?.value || '£';
+};
+const fmtDate = (iso) => (iso ? new Date(`${iso.slice(0, 10)}T12:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '');
+const fmtMonth = (ym, long = false) => new Date(`${ym}-15T12:00:00`).toLocaleDateString(undefined, { month: 'short', ...(long ? { year: 'numeric' } : {}) });
+const pct = (v) => (v == null ? '–' : `${Math.round(v * 100)}%`);
+
+async function api(method, url, body) {
+  const res = await fetch(url, {
+    method,
+    headers: body !== undefined ? { 'content-type': 'application/json' } : {},
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+    credentials: 'same-origin',
+  });
+  let data = null;
+  try { data = await res.json(); } catch { /* empty */ }
+  if (res.status === 401 && !url.startsWith('/api/login')) {
+    state.me = null;
+    go('/login');
+    throw new Error('Please log in');
+  }
+  if (!res.ok) throw new Error(data?.error || `Request failed (${res.status})`);
+  return data;
+}
+const GET = (u) => api('GET', u);
+const POST = (u, b = {}) => api('POST', u, b);
+const PATCH = (u, b) => api('PATCH', u, b);
+const DEL = (u) => api('DELETE', u);
+
+function toast(msg, kind = '') {
+  const t = document.createElement('div');
+  t.className = `toast ${kind}`;
+  t.textContent = msg;
+  $('#toasts').appendChild(t);
+  setTimeout(() => t.remove(), kind === 'error' ? 5000 : 2800);
+}
+const fail = (err) => toast(err.message || String(err), 'error');
+
+/** Disable a button while an async action runs. */
+async function busy(btn, fn) {
+  if (btn) btn.disabled = true;
+  try { return await fn(); } catch (e) { fail(e); return undefined; } finally { if (btn) btn.disabled = false; }
+}
+
+function modal(content, { onClose } = {}) {
+  const back = document.createElement('div');
+  back.className = 'modal-backdrop';
+  back.innerHTML = `<div class="modal" role="dialog" aria-modal="true">${content}</div>`;
+  const prevFocus = document.activeElement;
+  const close = () => { back.remove(); document.removeEventListener('keydown', onKey); prevFocus?.focus?.(); onClose?.(); };
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  back.addEventListener('click', (e) => { if (e.target === back || e.target.closest('[data-close]')) close(); });
+  document.addEventListener('keydown', onKey);
+  document.body.appendChild(back);
+  ($('input, select, textarea, button:not(.close)', back) || $('.modal', back)).focus();
+  return { root: $('.modal', back), close };
+}
+const modalHead = (title) => html`<div class="modal-head"><h2>${title}</h2><button class="close" data-close aria-label="Close">×</button></div>`;
+
+function confirmBox(message, { ok = 'Yes', danger = false } = {}) {
+  return new Promise((resolve) => {
+    let answered = false;
+    const m = modal(`${modalHead('Are you sure?')}<p>${esc(message)}</p>
+      <div class="row"><button class="btn ${danger ? 'danger solid' : 'primary'}" data-ok>${esc(ok)}</button>
+      <button class="btn" data-close>Cancel</button></div>`, { onClose: () => { if (!answered) resolve(false); } });
+    $('[data-ok]', m.root).addEventListener('click', () => { answered = true; m.close(); resolve(true); });
+  });
+}
+
+/** Shrink a photo to a sensible size before uploading. */
+function readReceipt(file) {
+  return new Promise((resolve, reject) => {
+    if (!file.type.startsWith('image/')) { reject(new Error('Please choose a photo or image')); return; }
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const max = 1600;
+      const scale = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * scale);
+      c.height = Math.round(img.height * scale);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL('image/jpeg', 0.82));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Couldn't read that image")); };
+    img.src = url;
+  });
+}
+
+const LOGO = `<svg viewBox="0 0 64 64" aria-hidden="true"><path d="M32 9 8 22v5h48v-5L32 9Z" fill="#c99a2e"/><circle cx="32" cy="19" r="3.2" fill="#14532d"/><g fill="currentColor"><rect x="13" y="30" width="7" height="18" rx="1.5"/><rect x="28.5" y="30" width="7" height="18" rx="1.5"/><rect x="44" y="30" width="7" height="18" rx="1.5"/></g><rect x="8" y="50" width="48" height="6" rx="1.5" fill="#c99a2e"/></svg>`;
+
+// ---------------------------------------------------------------------------
+// Router
+// ---------------------------------------------------------------------------
+const go = (path) => { if (location.hash !== `#${path}`) location.hash = path; else render(); };
+const currentPath = () => location.hash.replace(/^#/, '') || '/';
+
+const ROUTES = [
+  { re: /^\/login$/, view: viewLogin, public: true },
+  { re: /^\/setup$/, view: viewSetup, public: true },
+  { re: /^\/home$/, view: viewKidHome, role: 'child' },
+  { re: /^\/new$/, view: () => viewClaimForm() },
+  { re: /^\/claims\/(\d+)\/edit$/, view: (id) => viewClaimForm(Number(id)) },
+  { re: /^\/review$/, view: viewReview, role: 'parent' },
+  { re: /^\/pay$/, view: viewPay, role: 'parent' },
+  { re: /^\/claims$/, view: viewAllClaims, role: 'parent' },
+  { re: /^\/payments$/, view: viewPayments },
+  { re: /^\/insights$/, view: viewInsights },
+  { re: /^\/family$/, view: viewFamily, role: 'parent' },
+  { re: /^\/account$/, view: viewAccount },
+];
+
+let renderSeq = 0;
+async function render() {
+  const seq = ++renderSeq;
+  const path = currentPath();
+  const route = ROUTES.find((r) => r.re.test(path));
+  if (!route || (route.role && state.me?.role !== route.role)) {
+    go(state.me ? (state.me.role === 'parent' ? '/review' : '/home') : '/login');
+    return;
+  }
+  if (!route.public && !state.me) { go('/login'); return; }
+  if (route.public && state.me) { go('/'); return; }
+  await renderChrome(path);
+  if (seq !== renderSeq) return;
+  const main = $('#main');
+  try {
+    await route.view(...path.match(route.re).slice(1));
+  } catch (e) {
+    if (seq === renderSeq && e.message !== 'Please log in') main.innerHTML = html`<div class="card empty"><div class="big">😕</div><p>${e.message}</p></div>`.s;
+  }
+  window.scrollTo(0, 0);
+}
+window.addEventListener('hashchange', render);
+
+async function refreshMeta() {
+  if (state.me?.role === 'parent') {
+    const bal = await GET('/api/balances');
+    state.children = bal;
+    state.pendingCount = bal.reduce((s, b) => s + b.pending_count, 0);
+  }
+}
+
+async function renderChrome(path) {
+  const chrome = $('#chrome');
+  if (!state.me) { chrome.innerHTML = ''; return; }
+  await refreshMeta().catch(() => {});
+  const me = state.me;
+  const tabs = me.role === 'parent'
+    ? [['/review', '📥', 'To review', state.pendingCount], ['/pay', '💷', 'Pay up'], ['/claims', '🧾', 'All claims'],
+      ['/payments', '📒', 'Payments'], ['/insights', '📊', 'Insights'], ['/family', '👨‍👩‍👧', 'Family']]
+    : [['/home', '🧾', 'My claims'], ['/new', '➕', 'New claim'], ['/payments', '📒', 'Payments'], ['/insights', '📊', 'My spending']];
+  chrome.innerHTML = html`
+    <header class="topbar"><div class="topbar-inner">
+      <a class="logo" href="#/">${raw(LOGO)}<span>Bank of Dad<small>${me.family.name}</small></span></a>
+      <span class="spacer"></span>
+      <div class="who"><a class="name" href="#/account" title="My account">${me.name}</a>
+        <button class="btn small" data-logout>Log out</button></div>
+    </div></header>
+    <nav class="tabs" aria-label="Main"><div class="tabs-inner">
+      ${tabs.map(([href, icon, label, count]) => html`<a href="#${href}" ${raw(path.startsWith(href) && !(href === '/claims' && path.endsWith('/edit')) ? 'aria-current="page"' : '')}>
+        <span aria-hidden="true">${icon}</span>${label}${count ? html`<span class="badge" aria-label="${count} waiting">${count}</span>` : ''}</a>`)}
+    </div></nav>`.s;
+  $('[data-logout]', chrome).addEventListener('click', async () => {
+    await POST('/api/logout').catch(() => {});
+    state.me = null;
+    go('/login');
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Auth views
+// ---------------------------------------------------------------------------
+function authShell(inner) {
+  return html`<div class="auth"><div class="logo-big"><span class="brand-logo">${raw(LOGO)}</span><h1>Bank of Dad</h1>
+    <p class="muted">Spend it. Snap it. Get it back.</p></div><div class="card">${inner}</div></div>`.s;
+}
+
+async function viewLogin() {
+  const st = await GET('/api/status');
+  if (st.needsSetup) { go('/setup'); return; }
+  $('#main').innerHTML = authShell(html`
+    <h2>Log in</h2>
+    <form id="login" class="stack" novalidate>
+      <div class="field"><label for="u">Username</label><input id="u" name="username" autocomplete="username" autocapitalize="none" required></div>
+      <div class="field"><label for="p">Password or PIN</label><input id="p" name="password" type="password" autocomplete="current-password" required></div>
+      <p class="error-text" id="err"></p>
+      <button class="btn primary block big">Log in</button>
+    </form>`);
+  $('#u').focus();
+  $('#login').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    await busy(e.submitter, async () => {
+      try {
+        await POST('/api/login', { username: f.get('username'), password: f.get('password') });
+        await loadMe();
+        go('/');
+      } catch (err) { $('#err').textContent = err.message; }
+    });
+  });
+}
+
+async function viewSetup() {
+  const st = await GET('/api/status');
+  if (!st.needsSetup) { go('/login'); return; }
+  const currencies = ['GBP', 'EUR', 'USD', 'AUD', 'CAD', 'NZD', 'ZAR', 'INR'];
+  $('#main').innerHTML = authShell(html`
+    <h2>Open your Bank of Dad</h2>
+    <p class="muted small">You'll be the first parent. You can add your kids (and another parent) next.</p>
+    <form id="setup" novalidate>
+      <div class="field"><label for="fam">Family name</label><input id="fam" name="familyName" placeholder="The Smiths" required></div>
+      <div class="field"><label for="cur">Currency</label><select id="cur" name="currency">${currencies.map((c) => html`<option ${raw(c === 'GBP' ? 'selected' : '')}>${c}</option>`)}</select></div>
+      <div class="field"><label for="nm">Your name</label><input id="nm" name="name" placeholder="Dad" required></div>
+      <div class="field"><label for="un">Username</label><input id="un" name="username" autocapitalize="none" autocomplete="username" required></div>
+      <div class="field"><label for="pw">Password</label><input id="pw" name="password" type="password" autocomplete="new-password" required><div class="hint">At least 8 characters.</div></div>
+      <p class="error-text" id="err"></p>
+      <button class="btn primary block big">Create our bank</button>
+    </form>`);
+  $('#setup').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const body = Object.fromEntries(new FormData(e.target));
+    await busy(e.submitter, async () => {
+      try {
+        await POST('/api/setup', body);
+        await loadMe();
+        toast('Your bank is open! Now add your kids.');
+        go('/family');
+      } catch (err) { $('#err').textContent = err.message; }
+    });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Claim list item & detail
+// ---------------------------------------------------------------------------
+function claimItem(e, { showChild = false } = {}) {
+  const changed = e.approved_amount != null && e.approved_amount !== e.amount;
+  return html`<li><button class="item" data-claim="${e.id}">
+    <span class="emoji" aria-hidden="true">${CAT_EMOJI[e.category] || '🧾'}</span>
+    <span class="main"><span class="title">${e.description}</span>
+      <span class="meta">${showChild ? html`<b>${e.child_name}</b> · ` : ''}${fmtDate(e.spent_on)} · ${e.category}${e.receipt_url ? ' · 📎' : ''}</span></span>
+    <span class="amt">${changed ? html`<s>${money(e.amount)}</s>${money(e.approved_amount)}` : money(e.amount)}<br>${pill(e.status)}</span>
+  </button></li>`;
+}
+
+function wireClaimClicks(root, onChange) {
+  root.addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-claim]');
+    if (b) openClaim(Number(b.dataset.claim), onChange);
+  });
+}
+
+async function openClaim(id, onChange = render) {
+  const e = await GET(`/api/expenses/${id}`).catch(fail);
+  if (!e) return;
+  const parent = state.me.role === 'parent';
+  const canEdit = parent ? e.status !== 'paid' : e.status === 'pending';
+  const m = modal(html`${modalHead(e.description)}
+    <p>${pill(e.status)}</p>
+    <dl class="facts">
+      ${parent ? html`<dt>Who</dt><dd>${e.child_name}</dd>` : ''}
+      <dt>Claimed</dt><dd class="num">${money(e.amount)}</dd>
+      ${e.approved_amount != null ? html`<dt>Approved</dt><dd class="num">${money(e.approved_amount)}</dd>` : ''}
+      <dt>Spent on</dt><dd>${fmtDate(e.spent_on)}</dd>
+      <dt>Category</dt><dd>${CAT_EMOJI[e.category] || ''} ${e.category}</dd>
+      ${e.notes ? html`<dt>Notes</dt><dd>${e.notes}</dd>` : ''}
+      ${e.decided_at ? html`<dt>${e.status === 'rejected' ? 'Declined by' : 'Approved by'}</dt><dd>${e.decided_by_name} · ${fmtDate(e.decided_at)}</dd>` : ''}
+      ${e.decision_note ? html`<dt>Parent note</dt><dd>“${e.decision_note}”</dd>` : ''}
+      ${e.paid_on ? html`<dt>Paid</dt><dd>${fmtDate(e.paid_on)} · ${e.payment_method}${e.payment_reference ? html` · ${e.payment_reference}` : ''}</dd>` : ''}
+      <dt>Logged</dt><dd>${fmtDate(e.created_at)}</dd>
+    </dl>
+    ${e.receipt_url ? html`<a href="${e.receipt_url}" target="_blank" rel="noopener"><img class="receipt-full" src="${e.receipt_url}" alt="Receipt for ${e.description}"></a>` : html`<p class="muted small">No receipt attached.</p>`}
+    <div class="row" id="claim-actions">
+      ${parent && e.status === 'pending' ? html`<button class="btn good" data-act="approve">✔ Approve</button><button class="btn danger" data-act="reject">✖ Decline</button>` : ''}
+      ${parent && (e.status === 'approved' || e.status === 'rejected') ? html`<button class="btn" data-act="reset">↩ Undo decision</button>` : ''}
+      ${canEdit ? html`<a class="btn" href="#/claims/${e.id}/edit" data-close>✏️ Edit</a><button class="btn danger" data-act="delete">🗑 Delete</button>` : ''}
+    </div>`.s);
+  $('#claim-actions', m.root).addEventListener('click', async (ev) => {
+    const btn = ev.target.closest('[data-act]');
+    if (!btn) return;
+    const act = btn.dataset.act;
+    if (act === 'delete') {
+      if (!(await confirmBox('Delete this claim? This cannot be undone.', { ok: 'Delete', danger: true }))) return;
+      await busy(btn, async () => { await DEL(`/api/expenses/${e.id}`); m.close(); toast('Claim deleted'); onChange(); });
+      return;
+    }
+    await busy(btn, async () => {
+      await POST(`/api/expenses/${e.id}/decision`, { decision: act });
+      m.close();
+      toast(act === 'approve' ? 'Approved' : act === 'reject' ? 'Declined' : 'Back to waiting');
+      onChange();
+    });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Child views
+// ---------------------------------------------------------------------------
+async function viewKidHome() {
+  const [claims, [bal]] = await Promise.all([GET('/api/expenses'), GET('/api/balances')]);
+  let filter = 'all';
+  const main = $('#main');
+  const greeting = new Date().getHours() < 12 ? 'Good morning' : new Date().getHours() < 18 ? 'Hi' : 'Evening';
+  main.innerHTML = html`
+    <div class="page-head"><h1>${greeting}, ${state.me.name} 👋</h1><span class="spacer"></span>
+      <a class="btn primary big" href="#/new">➕ New claim</a></div>
+    <div class="grid grid-tiles">
+      <div class="tile hero"><div class="label">Owed to you</div><div class="value num">${money(bal?.owed || 0)}</div><div class="sub">${bal?.owed_count || 0} approved, not paid yet</div></div>
+      <div class="tile"><div class="label">Waiting for approval</div><div class="value num">${money(bal?.pending || 0)}</div><div class="sub">${bal?.pending_count || 0} claim${bal?.pending_count === 1 ? '' : 's'}</div></div>
+      <div class="tile"><div class="label">Paid back so far</div><div class="value num">${money(bal?.paid || 0)}</div></div>
+    </div>
+    <div class="card mt" id="claims-card">
+      <div class="row between"><h2>My claims</h2>
+        <div class="chips" role="group" aria-label="Filter">${['all', 'pending', 'approved', 'paid', 'rejected'].map((s) => html`<button class="chip" data-f="${s}" aria-pressed="${s === 'all'}">${s === 'all' ? 'All' : STATUS[s].label}</button>`)}</div></div>
+      <ul class="list" id="claims"></ul>
+    </div>`.s;
+  const draw = () => {
+    const rows = claims.filter((c) => filter === 'all' || c.status === filter);
+    $('#claims').innerHTML = rows.length ? rows.map((c) => claimItem(c).s).join('')
+      : html`<li class="empty"><div class="big">🪙</div><p>${filter === 'all' ? 'No claims yet. Bought something you need paying back for? Add it!' : 'Nothing here.'}</p></li>`.s;
+  };
+  draw();
+  main.addEventListener('click', (e) => {
+    const chip = e.target.closest('[data-f]');
+    if (!chip) return;
+    filter = chip.dataset.f;
+    $$('[data-f]').forEach((c) => c.setAttribute('aria-pressed', String(c === chip)));
+    draw();
+  });
+  wireClaimClicks($('#claims'));
+}
+
+async function viewClaimForm(id) {
+  const parent = state.me.role === 'parent';
+  const existing = id ? await GET(`/api/expenses/${id}`) : null;
+  const children = parent ? state.children.filter((c) => c.active) : [];
+  if (parent && !existing && !children.length) {
+    $('#main').innerHTML = html`<div class="card empty"><div class="big">👶</div><p>Add a child on the Family page first.</p><a class="btn primary" href="#/family">Go to Family</a></div>`.s;
+    return;
+  }
+  let receipt; // undefined = unchanged, null = remove, string = new data URL
+  let category = existing?.category || 'Food & snacks';
+  const preselect = new URLSearchParams(location.hash.split('?')[1] || '').get('child');
+  $('#main').innerHTML = html`
+    <div class="page-head"><h1>${existing ? 'Edit claim' : 'New claim'}</h1></div>
+    <form class="card" id="claim-form" novalidate>
+      ${parent && !existing ? html`<div class="field"><label for="child">Who is this for?</label><select id="child" name="child_id">${children.map((c) => html`<option value="${c.child_id}" ${raw(String(c.child_id) === preselect ? 'selected' : '')}>${c.name}</option>`)}</select></div>` : ''}
+      <div class="field"><label for="desc">What did you buy?</label><input id="desc" name="description" maxlength="120" required placeholder="e.g. Bus ticket to school" value="${existing?.description || ''}"></div>
+      <div class="inline-fields">
+        <div class="field"><label for="amt">How much?</label><div class="money-input"><span>${currencySymbol()}</span><input id="amt" name="amount" inputmode="decimal" required placeholder="0.00" value="${existing ? existing.amount.toFixed(2) : ''}"></div></div>
+        <div class="field"><label for="date">When?</label><input id="date" name="spent_on" type="date" max="${todayISO()}" value="${existing?.spent_on || todayISO()}"></div>
+      </div>
+      <div class="field"><label id="cat-label">What kind of thing?</label>
+        <div class="chips" role="group" aria-labelledby="cat-label" id="cats">${state.categories.map((c) => html`<button type="button" class="chip" data-cat="${c}" aria-pressed="${c === category}">${CAT_EMOJI[c] || ''} ${c}</button>`)}</div></div>
+      <div class="field"><label for="notes">Anything else? <span class="muted">(optional)</span></label><textarea id="notes" name="notes" maxlength="1000" placeholder="Where, why, who with…">${existing?.notes || ''}</textarea></div>
+      <div class="field"><label for="rcpt">Receipt photo <span class="muted">(optional, but it helps!)</span></label>
+        <input id="rcpt" type="file" accept="image/*">
+        <div id="rcpt-preview" class="row"></div></div>
+      <p class="error-text" id="err"></p>
+      <div class="row"><button class="btn primary big">${existing ? 'Save changes' : 'Send to the Bank'}</button>
+        <a class="btn big" href="#${parent ? '/claims' : '/home'}">Cancel</a></div>
+    </form>`.s;
+  const preview = $('#rcpt-preview');
+  const showPreview = (src) => {
+    preview.innerHTML = src ? html`<img class="receipt-thumb" src="${src}" alt="Receipt preview"><button type="button" class="btn small danger" id="rm-rcpt">Remove</button>`.s : '';
+    $('#rm-rcpt')?.addEventListener('click', () => { receipt = null; $('#rcpt').value = ''; showPreview(null); });
+  };
+  showPreview(existing?.receipt_url);
+  $('#rcpt').addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    try { receipt = await readReceipt(file); showPreview(receipt); } catch (err) { fail(err); e.target.value = ''; }
+  });
+  $('#cats').addEventListener('click', (e) => {
+    const chip = e.target.closest('[data-cat]');
+    if (!chip) return;
+    category = chip.dataset.cat;
+    $$('#cats .chip').forEach((c) => c.setAttribute('aria-pressed', String(c === chip)));
+  });
+  if (!existing) $('#desc').focus();
+  $('#claim-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.target));
+    const body = { description: f.description, amount: f.amount, spent_on: f.spent_on, notes: f.notes, category };
+    if (f.child_id) body.child_id = Number(f.child_id);
+    if (receipt !== undefined) body.receipt = receipt;
+    await busy(e.submitter, async () => {
+      try {
+        if (existing) await PATCH(`/api/expenses/${existing.id}`, body);
+        else await POST('/api/expenses', body);
+        toast(existing ? 'Saved' : parent ? 'Claim added' : 'Sent! Fingers crossed 🤞');
+        go(parent ? '/claims' : '/home');
+      } catch (err) { $('#err').textContent = err.message; }
+    });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Parent views
+// ---------------------------------------------------------------------------
+async function viewReview() {
+  const claims = await GET('/api/expenses?status=pending');
+  const main = $('#main');
+  main.innerHTML = html`
+    <div class="page-head"><h1>To review</h1><span class="muted">${claims.length} waiting</span><span class="spacer"></span>
+      <a class="btn" href="#/new">➕ Log a claim for a child</a>
+      ${claims.length > 1 ? html`<button class="btn good" id="approve-all">✔ Approve all</button>` : ''}</div>
+    ${claims.length ? '' : html`<div class="card empty"><div class="big">🎉</div><p>All caught up. Nothing waiting for approval.</p></div>`}
+    <div id="queue">${claims.map((e) => html`
+      <article class="card review" data-id="${e.id}">
+        ${e.receipt_url ? html`<img class="receipt-thumb" src="${e.receipt_url}" alt="Receipt" data-zoom="${e.receipt_url}">` : ''}
+        <div>
+          <div class="muted small"><b>${e.child_name}</b> · ${fmtDate(e.spent_on)} · ${CAT_EMOJI[e.category] || ''} ${e.category}</div>
+          <h3>${e.description}</h3>
+          ${e.notes ? html`<p class="small">${e.notes}</p>` : ''}
+        </div>
+        <div class="num" aria-label="Amount claimed"><b>${money(e.amount)}</b></div>
+        <div class="review-actions">
+          <div class="money-input" title="Approve a different amount"><span>${currencySymbol()}</span><input aria-label="Amount to approve" data-amount inputmode="decimal" value="${e.amount.toFixed(2)}"></div>
+          <input class="note" data-note placeholder="Note for ${e.child_name} (optional)" maxlength="500">
+          <button class="btn good" data-act="approve">✔ Approve</button>
+          <button class="btn danger" data-act="reject">✖ Decline</button>
+          <button class="btn link small" data-claim="${e.id}">Details</button>
+        </div>
+      </article>`)}</div>`.s;
+  const queue = $('#queue');
+  wireClaimClicks(queue, render);
+  queue.addEventListener('click', async (ev) => {
+    const zoom = ev.target.closest('[data-zoom]');
+    if (zoom) { modal(html`${modalHead('Receipt')}<img class="receipt-full" src="${zoom.dataset.zoom}" alt="Receipt">`.s); return; }
+    const btn = ev.target.closest('[data-act]');
+    if (!btn) return;
+    const card = btn.closest('[data-id]');
+    const body = { decision: btn.dataset.act, note: $('[data-note]', card).value };
+    if (body.decision === 'approve') body.amount = $('[data-amount]', card).value;
+    await busy(btn, async () => {
+      await POST(`/api/expenses/${card.dataset.id}/decision`, body);
+      toast(body.decision === 'approve' ? 'Approved ✔' : 'Declined');
+      card.remove();
+      await renderChrome(currentPath());
+      if (!$('#queue [data-id]')) render();
+    });
+  });
+  $('#approve-all')?.addEventListener('click', async (ev) => {
+    if (!(await confirmBox(`Approve all ${claims.length} claims at the amounts shown?`, { ok: 'Approve all' }))) return;
+    await busy(ev.target, async () => {
+      for (const card of $$('#queue [data-id]')) {
+        await POST(`/api/expenses/${card.dataset.id}/decision`, { decision: 'approve', amount: $('[data-amount]', card).value, note: $('[data-note]', card).value });
+      }
+      toast('All approved ✔');
+      render();
+    });
+  });
+}
+
+async function viewPay() {
+  const [balances, approved] = await Promise.all([GET('/api/balances'), GET('/api/expenses?status=approved')]);
+  const owing = balances.filter((b) => b.owed > 0);
+  const main = $('#main');
+  const total = owing.reduce((s, b) => s + b.owed, 0);
+  main.innerHTML = html`
+    <div class="page-head"><h1>Pay up</h1><span class="muted">${total ? html`You owe ${money(total)} in total` : ''}</span></div>
+    <p class="muted small">Pay your kids however you like (bank transfer, cash…), then tick off what you've paid here so everyone can see it's settled.</p>
+    ${owing.length ? '' : html`<div class="card empty"><div class="big">✅</div><p>You're all square. No approved claims waiting to be paid.</p></div>`}
+    <div class="grid grid-2">${owing.map((b) => {
+      const items = approved.filter((e) => e.child_id === b.child_id);
+      return html`<form class="card pay-card" data-child="${b.child_id}">
+        <div class="row between"><h2>${b.name}</h2><span class="owed num" data-total>${money(b.owed)}</span></div>
+        <div class="pay-items">${items.map((e) => html`<label><input type="checkbox" checked value="${e.id}" data-amt="${e.approved_amount}">
+          <span class="grow">${e.description} <span class="muted small">· ${fmtDate(e.spent_on)}</span></span><span class="num">${money(e.approved_amount)}</span></label>`)}</div>
+        <div class="inline-fields">
+          <div class="field"><label>How did you pay?</label><select name="method">${state.methods.map((m) => html`<option>${m}</option>`)}</select></div>
+          <div class="field"><label>Date paid</label><input type="date" name="paid_on" value="${todayISO()}" max="${todayISO()}"></div>
+        </div>
+        <div class="field"><label>Reference <span class="muted">(optional)</span></label><input name="reference" maxlength="120" placeholder="e.g. bank ref or 'cash in hand'"></div>
+        <button class="btn good block big" data-pay>Mark ${money(b.owed)} as paid</button>
+      </form>`;
+    })}</div>`.s;
+  for (const form of $$('form[data-child]', main)) {
+    const update = () => {
+      const sum = $$('input[type=checkbox]:checked', form).reduce((s, c) => s + Number(c.dataset.amt), 0);
+      $('[data-pay]', form).textContent = `Mark ${money(sum)} as paid`;
+      $('[data-pay]', form).disabled = sum === 0;
+      $('[data-total]', form).textContent = money(sum);
+    };
+    form.addEventListener('change', update);
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const ids = $$('input[type=checkbox]:checked', form).map((c) => Number(c.value));
+      const f = Object.fromEntries(new FormData(form));
+      await busy(e.submitter, async () => {
+        const p = await POST('/api/payments', { child_id: Number(form.dataset.child), expense_ids: ids, method: f.method, paid_on: f.paid_on, reference: f.reference });
+        toast(`Recorded ${money(p.amount)} paid 💷`);
+        render();
+      });
+    });
+  }
+}
+
+async function viewAllClaims() {
+  const main = $('#main');
+  const q = { child_id: '', status: '', category: '', from: '', to: '', q: '' };
+  main.innerHTML = html`
+    <div class="page-head"><h1>All claims</h1><span class="spacer"></span><a class="btn primary" href="#/new">➕ Log a claim</a></div>
+    <form class="filters" id="filters">
+      <div><label for="f-child">Child</label><select id="f-child" name="child_id"><option value="">Everyone</option>${state.children.map((c) => html`<option value="${c.child_id}">${c.name}</option>`)}</select></div>
+      <div><label for="f-status">Status</label><select id="f-status" name="status"><option value="">Any</option>${Object.entries(STATUS).map(([k, v]) => html`<option value="${k}">${v.label}</option>`)}</select></div>
+      <div><label for="f-cat">Category</label><select id="f-cat" name="category"><option value="">Any</option>${state.categories.map((c) => html`<option>${c}</option>`)}</select></div>
+      <div><label for="f-from">From</label><input id="f-from" type="date" name="from"></div>
+      <div><label for="f-to">To</label><input id="f-to" type="date" name="to"></div>
+      <div><label for="f-q">Search</label><input id="f-q" type="search" name="q" placeholder="e.g. bus"></div>
+    </form>
+    <div class="card"><div class="table-wrap"><table>
+      <thead><tr><th>Date</th><th>Child</th><th>What</th><th class="hide-sm">Category</th><th class="r">Claimed</th><th class="r">Approved</th><th>Status</th></tr></thead>
+      <tbody id="rows"></tbody><tfoot id="foot"></tfoot></table></div></div>`.s;
+  const load = async () => {
+    const params = new URLSearchParams(Object.entries(q).filter(([, v]) => v));
+    const rows = await GET(`/api/expenses?${params}`).catch(fail);
+    if (!rows) return;
+    $('#rows').innerHTML = rows.length ? rows.map((e) => html`<tr class="clickable" data-claim="${e.id}" tabindex="0">
+      <td>${fmtDate(e.spent_on)}</td><td>${e.child_name}</td><td>${e.description}${e.receipt_url ? ' 📎' : ''}</td>
+      <td class="hide-sm">${e.category}</td><td class="r">${money(e.amount)}</td><td class="r">${e.approved_amount != null ? money(e.approved_amount) : '–'}</td><td>${pill(e.status)}</td></tr>`.s).join('')
+      : '<tr><td colspan="7" class="empty">No claims match.</td></tr>';
+    const claimed = rows.reduce((s, e) => s + e.amount, 0);
+    const appr = rows.reduce((s, e) => s + (e.approved_amount || 0), 0);
+    $('#foot').innerHTML = rows.length ? html`<tr><th colspan="3">${rows.length} claim${rows.length === 1 ? '' : 's'}</th><th class="hide-sm"></th><th class="r">${money(claimed)}</th><th class="r">${money(appr)}</th><th></th></tr>`.s : '';
+  };
+  let timer;
+  $('#filters').addEventListener('input', (e) => {
+    q[e.target.name] = e.target.value;
+    clearTimeout(timer);
+    timer = setTimeout(load, e.target.type === 'search' ? 250 : 0);
+  });
+  $('#filters').addEventListener('submit', (e) => e.preventDefault());
+  wireClaimClicks($('#rows'), load);
+  $('#rows').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.dataset.claim) openClaim(Number(e.target.dataset.claim), load); });
+  await load();
+}
+
+async function viewPayments() {
+  const parent = state.me.role === 'parent';
+  const payments = await GET('/api/payments');
+  $('#main').innerHTML = html`
+    <div class="page-head"><h1>${parent ? 'Payments' : 'Money paid to me'}</h1></div>
+    <div class="card">${payments.length ? html`<div class="table-wrap"><table>
+      <thead><tr><th>Date</th>${parent ? html`<th>Child</th>` : ''}<th class="r">Amount</th><th>How</th><th class="hide-sm">Reference</th><th class="hide-sm">Items</th>${parent ? html`<th></th>` : ''}</tr></thead>
+      <tbody>${payments.map((p) => html`<tr data-id="${p.id}"><td>${fmtDate(p.paid_on)}</td>${parent ? html`<td>${p.child_name}</td>` : ''}
+        <td class="r"><b>${money(p.amount)}</b></td><td>${p.method}</td><td class="hide-sm">${p.reference || ''}</td>
+        <td class="hide-sm">${p.item_count} claim${p.item_count === 1 ? '' : 's'}</td>
+        ${parent ? html`<td><button class="btn small" data-view="${p.id}">View</button> <button class="btn small danger" data-undo="${p.id}" title="Undo this payment">Undo</button></td>` : ''}</tr>`)}</tbody>
+    </table></div>` : html`<div class="empty"><div class="big">📒</div><p>No payments yet.</p></div>`}</div>`.s;
+  $('#main').addEventListener('click', async (e) => {
+    const undo = e.target.closest('[data-undo]');
+    const view = e.target.closest('[data-view]');
+    if (view) {
+      const p = payments.find((x) => x.id === Number(view.dataset.view));
+      const items = (await GET(`/api/expenses?status=paid&child_id=${p.child_id}`)).filter((x) => x.payment_id === p.id);
+      const m = modal(html`${modalHead(`${money(p.amount)} to ${p.child_name}`)}
+        <p class="muted">${fmtDate(p.paid_on)} · ${p.method}${p.reference ? ` · ${p.reference}` : ''} · recorded by ${p.recorded_by_name}</p>
+        <ul class="list">${items.map((x) => claimItem(x))}</ul>`.s);
+      wireClaimClicks(m.root, () => { m.close(); render(); });
+    }
+    if (undo) {
+      if (!(await confirmBox('Undo this payment? The claims go back to “approved, not paid”.', { ok: 'Undo payment', danger: true }))) return;
+      await busy(undo, async () => { await DEL(`/api/payments/${undo.dataset.undo}`); toast('Payment undone'); render(); });
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Insights
+// ---------------------------------------------------------------------------
+const PERIODS = {
+  month: { label: 'This month', range: () => { const d = new Date(); return [isoOf(new Date(d.getFullYear(), d.getMonth(), 1)), todayISO()]; } },
+  '3m': { label: 'Last 3 months', range: () => { const d = new Date(); return [isoOf(new Date(d.getFullYear(), d.getMonth() - 2, 1)), todayISO()]; } },
+  '12m': { label: 'Last 12 months', range: () => { const d = new Date(); return [isoOf(new Date(d.getFullYear(), d.getMonth() - 11, 1)), todayISO()]; } },
+  year: { label: 'This year', range: () => [`${new Date().getFullYear()}-01-01`, todayISO()] },
+  all: { label: 'All time', range: () => ['', ''] },
+};
+const insightState = { period: '12m', child_id: '' };
+
+function monthsBetween(from, to) {
+  const out = [];
+  let [y, m] = from.split('-').map(Number);
+  const [ty, tm] = to.split('-').map(Number);
+  while (y < ty || (y === ty && m <= tm)) {
+    out.push(`${y}-${String(m).padStart(2, '0')}`);
+    m++; if (m > 12) { m = 1; y++; }
+  }
+  return out;
+}
+
+async function viewInsights() {
+  const parent = state.me.role === 'parent';
+  const main = $('#main');
+  main.innerHTML = html`
+    <div class="page-head"><h1>${parent ? 'Insights' : 'My spending'}</h1><span class="spacer"></span>
+      <a class="btn small" id="csv" href="/api/export.csv" download>⬇ Download CSV</a></div>
+    <div class="filters" id="ifilters">
+      <div><label for="i-period">Period</label><select id="i-period">${Object.entries(PERIODS).map(([k, v]) => html`<option value="${k}" ${raw(k === insightState.period ? 'selected' : '')}>${v.label}</option>`)}</select></div>
+      ${parent ? html`<div><label for="i-child">Child</label><select id="i-child"><option value="">Everyone</option>${state.children.map((c) => html`<option value="${c.child_id}" ${raw(String(c.child_id) === insightState.child_id ? 'selected' : '')}>${c.name}</option>`)}</select></div>` : ''}
+    </div>
+    <div id="insights"><p class="muted">Crunching numbers…</p></div>`.s;
+  const load = async () => {
+    const [from, to] = PERIODS[insightState.period].range();
+    const params = new URLSearchParams();
+    if (from) params.set('from', from);
+    if (to) params.set('to', to);
+    if (insightState.child_id) params.set('child_id', insightState.child_id);
+    $('#csv').href = `/api/export.csv?${params}`;
+    const a = await GET(`/api/analytics?${params}`).catch(fail);
+    if (a) drawInsights(a, from, to, parent);
+  };
+  $('#i-period').addEventListener('change', (e) => { insightState.period = e.target.value; load(); });
+  $('#i-child')?.addEventListener('change', (e) => { insightState.child_id = e.target.value; load(); });
+  await load();
+}
+
+function tableView(headers, rows) {
+  return html`<details class="table-view"><summary>Show as table</summary><div class="table-wrap"><table>
+    <thead><tr>${headers.map((h, i) => html`<th class="${i ? 'r' : ''}">${h}</th>`)}</tr></thead>
+    <tbody>${rows.map((r) => html`<tr>${r.map((c, i) => html`<td class="${i ? 'r' : ''}">${c}</td>`)}</tr>`)}</tbody></table></div></details>`;
+}
+
+let resizeHandler;
+function drawInsights(a, from, to, parent) {
+  const t = a.totals;
+  const root = $('#insights');
+  if (!t.claims) {
+    root.innerHTML = html`<div class="card empty"><div class="big">📊</div><p>No claims in this period yet.</p></div>`.s;
+    return;
+  }
+  // Fill gaps so months with no spending show as zero.
+  const firstMonth = (from || t.first_date || todayISO()).slice(0, 7);
+  const lastMonth = (to || todayISO()).slice(0, 7);
+  const byMonth = new Map(a.byMonth.map((m) => [m.month, m]));
+  const months = monthsBetween(firstMonth, lastMonth).map((ym) => byMonth.get(ym) || { month: ym, approved: 0, claimed: 0, count: 0 });
+  const monthsCount = Math.max(1, months.length);
+  const topCat = a.byCategory.find((c) => c.approved > 0);
+  // Colour follows the child (stable by id order), never their rank.
+  const childOrder = [...state.children].sort((x, y) => x.child_id - y.child_id).map((c) => c.child_id);
+  const childClass = (id) => `c${(childOrder.indexOf(id) % 8) + 1}`;
+  const showByChild = parent && !insightState.child_id && a.byChild.length > 1;
+
+  root.innerHTML = html`
+    <div class="grid grid-tiles">
+      <div class="tile hero"><div class="label">Approved spending</div><div class="value num">${money(t.approved)}</div><div class="sub">${money(t.approved / monthsCount)} a month on average</div></div>
+      <div class="tile"><div class="label">Claims made</div><div class="value num">${t.claims}</div><div class="sub">avg ${money(t.average_claim)} each</div></div>
+      <div class="tile"><div class="label">Approval rate</div><div class="value num">${pct(t.approval_rate)}</div><div class="sub">${money(t.rejected)} declined</div></div>
+      <div class="tile"><div class="label">${parent ? 'Still to pay' : 'Owed to me'}</div><div class="value num">${money(t.owed)}</div><div class="sub">+ ${money(t.pending)} waiting for approval</div></div>
+      <div class="tile"><div class="label">Biggest category</div><div class="value">${topCat ? `${CAT_EMOJI[topCat.category] || ''} ${topCat.category}` : '–'}</div><div class="sub">${topCat ? `${money(topCat.approved)} · ${Math.round((topCat.approved / (t.approved || 1)) * 100)}% of spending` : ''}</div></div>
+    </div>
+    <div class="grid grid-2 mt" id="chart-grid">
+      <section class="card chart-card span-all"><h2>Spending by month</h2><p class="muted small">Approved amounts, by the date the money was spent.</p>
+        <div class="chart" id="ch-month"></div>
+        ${tableView(['Month', 'Approved', 'Claimed', 'Claims'], months.map((m) => [fmtMonth(m.month, true), money(m.approved), money(m.claimed), m.count]))}</section>
+      <section class="card chart-card"><h2>Where the money goes</h2><p class="muted small">Approved spending by category.</p>
+        <div class="chart" id="ch-cat"></div>
+        ${tableView(['Category', 'Approved', 'Claimed', 'Claims'], a.byCategory.map((c) => [c.category, money(c.approved), money(c.claimed), c.count]))}</section>
+      ${showByChild ? html`<section class="card chart-card"><h2>By child</h2><p class="muted small">Approved spending per child.</p>
+        <div class="chart" id="ch-child"></div>
+        <div class="legend">${a.byChild.map((c) => html`<span>${raw(swatch(childClass(c.child_id)))}${c.name}</span>`)}</div>
+        ${tableView(['Child', 'Approved', 'Claimed', 'Claims'], a.byChild.map((c) => [c.name, money(c.approved), money(c.claimed), c.count]))}</section>` : ''}
+      <section class="card"><h2>Biggest purchases</h2>
+        ${a.topItems.length ? html`<ul class="list" id="top">${a.topItems.map((e) => claimItem(e, { showChild: parent && !insightState.child_id }))}</ul>` : html`<p class="muted">Nothing approved yet.</p>`}</section>
+    </div>`.s;
+  wireClaimClicks(root, () => viewInsights());
+
+  const draw = () => {
+    columnChart($('#ch-month'), months.map((m) => ({
+      label: fmtMonth(m.month), value: m.approved, tipTitle: fmtMonth(m.month, true),
+      tipLines: [`Approved: ${money(m.approved)}`, `Claimed: ${money(m.claimed)}`, `${m.count} claim${m.count === 1 ? '' : 's'}`],
+    })), { format: money });
+    barChart($('#ch-cat'), a.byCategory.map((c) => ({
+      label: `${CAT_EMOJI[c.category] || ''} ${c.category}`, value: c.approved,
+      tipLines: [`Approved: ${money(c.approved)}`, `Claimed: ${money(c.claimed)}`, `${c.count} claim${c.count === 1 ? '' : 's'}`, `${Math.round((c.approved / (t.approved || 1)) * 100)}% of spending`],
+    })), { format: money });
+    if (showByChild) {
+      barChart($('#ch-child'), a.byChild.map((c) => ({
+        label: c.name, value: c.approved, colorClass: childClass(c.child_id),
+        tipLines: [`Approved: ${money(c.approved)}`, `Claimed: ${money(c.claimed)}`, `${c.count} claim${c.count === 1 ? '' : 's'}`],
+      })), { format: money, rowHeight: 34 });
+    }
+  };
+  draw();
+  if (resizeHandler) window.removeEventListener('resize', resizeHandler);
+  let rt;
+  resizeHandler = () => { clearTimeout(rt); rt = setTimeout(() => { if ($('#ch-month')) draw(); }, 150); };
+  window.addEventListener('resize', resizeHandler);
+}
+
+// ---------------------------------------------------------------------------
+// Family & account
+// ---------------------------------------------------------------------------
+async function viewFamily() {
+  const fam = await GET('/api/family');
+  const main = $('#main');
+  const kids = fam.members.filter((m) => m.role === 'child');
+  const parents = fam.members.filter((m) => m.role === 'parent');
+  const memberRow = (m) => html`<tr data-id="${m.id}" class="${m.active ? '' : 'muted'}">
+    <td><b>${m.name}</b>${m.id === state.me.id ? ' (you)' : ''}${m.active ? '' : ' · inactive'}</td><td>${m.username}</td>
+    <td class="r"><button class="btn small" data-edit="${m.id}">Edit</button>
+    ${m.role === 'child' && m.active ? html` <a class="btn small" href="#/new?child=${m.id}">➕ Claim</a>` : ''}</td></tr>`;
+  main.innerHTML = html`
+    <div class="page-head"><h1>Family</h1></div>
+    <div class="grid grid-2">
+      <section class="card"><div class="row between"><h2>Kids</h2><button class="btn primary small" data-add="child">➕ Add a child</button></div>
+        ${kids.length ? html`<table><tbody>${kids.map(memberRow)}</tbody></table>` : html`<p class="muted">No kids yet. Add one so they can start logging claims.</p>`}
+        <p class="hint">Kids log in with their username and a PIN or password you set. Give them the link to this site — it works great on a phone (use “Add to Home Screen”).</p></section>
+      <section class="card"><div class="row between"><h2>Parents</h2><button class="btn small" data-add="parent">➕ Add a parent</button></div>
+        <table><tbody>${parents.map(memberRow)}</tbody></table></section>
+      <section class="card"><h2>Settings</h2>
+        <form id="fam-form"><div class="field"><label for="fam-name">Family name</label><input id="fam-name" name="name" value="${fam.name}" maxlength="80"></div>
+          <div class="field"><label for="fam-cur">Currency</label><select id="fam-cur" name="currency">${state.currencies.map((c) => html`<option ${raw(c === fam.currency ? 'selected' : '')}>${c}</option>`)}</select></div>
+          <button class="btn primary">Save</button></form></section>
+    </div>`.s;
+  main.addEventListener('click', (e) => {
+    const add = e.target.closest('[data-add]');
+    const edit = e.target.closest('[data-edit]');
+    if (add) memberForm({ role: add.dataset.add });
+    if (edit) memberForm(fam.members.find((m) => m.id === Number(edit.dataset.edit)));
+  });
+  $('#fam-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    await busy(e.submitter, async () => {
+      const r = await PATCH('/api/family', Object.fromEntries(new FormData(e.target)));
+      state.me.family = { name: r.name, currency: r.currency };
+      toast('Saved');
+      render();
+    });
+  });
+}
+
+function memberForm(m) {
+  const isNew = !m.id;
+  const kid = m.role === 'child';
+  const modalRef = modal(html`${modalHead(isNew ? `Add a ${kid ? 'child' : 'parent'}` : `Edit ${m.name}`)}
+    <form id="member-form" novalidate>
+      <div class="field"><label for="m-name">Name</label><input id="m-name" name="name" value="${m.name || ''}" maxlength="60" required></div>
+      <div class="field"><label for="m-user">Username</label><input id="m-user" name="username" value="${m.username || ''}" autocapitalize="none" required><div class="hint">What they type to log in. Letters and numbers, no spaces.</div></div>
+      <div class="field"><label for="m-pw">${isNew ? (kid ? 'PIN or password' : 'Password') : 'New password'}</label>
+        <input id="m-pw" name="password" type="text" autocomplete="off" ${raw(kid ? 'inputmode="numeric"' : '')} placeholder="${isNew ? '' : 'Leave blank to keep the current one'}">
+        <div class="hint">${kid ? 'At least 4 characters — a 4-digit PIN is fine.' : 'At least 8 characters.'}</div></div>
+      ${!isNew && m.id !== state.me.id ? html`<div class="field"><label class="row"><input type="checkbox" name="active" ${raw(m.active ? 'checked' : '')}> Active (can log in)</label></div>` : ''}
+      <p class="error-text" id="m-err"></p>
+      <button class="btn primary">${isNew ? 'Add' : 'Save'}</button>
+    </form>`.s);
+  $('#member-form', modalRef.root).addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const body = { name: f.get('name'), username: f.get('username') };
+    if (f.get('password')) body.password = f.get('password');
+    if (!isNew && m.id !== state.me.id) body.active = f.get('active') === 'on';
+    await busy(e.submitter, async () => {
+      try {
+        if (isNew) await POST('/api/members', { ...body, role: m.role, password: f.get('password') });
+        else await PATCH(`/api/members/${m.id}`, body);
+        modalRef.close();
+        toast(isNew ? `${body.name} added` : 'Saved');
+        if (m.id === state.me.id) await loadMe();
+        render();
+      } catch (err) { $('#m-err', modalRef.root).textContent = err.message; }
+    });
+  });
+}
+
+async function viewAccount() {
+  $('#main').innerHTML = html`
+    <div class="page-head"><h1>My account</h1></div>
+    <div class="card"><p><b>${state.me.name}</b> · username <b>${state.me.username}</b> · ${state.me.role === 'parent' ? 'Parent' : 'Child'}</p>
+      <h2>Change ${state.me.role === 'child' ? 'PIN / password' : 'password'}</h2>
+      <form id="pw-form" novalidate>
+        <div class="field"><label for="cur-pw">Current</label><input id="cur-pw" name="current" type="password" autocomplete="current-password"></div>
+        <div class="field"><label for="new-pw">New</label><input id="new-pw" name="password" type="password" autocomplete="new-password"></div>
+        <p class="error-text" id="err"></p>
+        <button class="btn primary">Change</button>
+      </form></div>`.s;
+  $('#pw-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    await busy(e.submitter, async () => {
+      try {
+        await POST('/api/me/password', Object.fromEntries(new FormData(e.target)));
+        toast('Changed');
+        e.target.reset();
+        $('#err').textContent = '';
+      } catch (err) { $('#err').textContent = err.message; }
+    });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Boot
+// ---------------------------------------------------------------------------
+async function loadMe() {
+  const st = await fetch('/api/status', { credentials: 'same-origin' }).then((x) => x.json()).catch(() => ({}));
+  if (!st.loggedIn) { state.me = null; return; }
+  const r = await fetch('/api/me', { credentials: 'same-origin' });
+  if (!r.ok) { state.me = null; return; }
+  const d = await r.json();
+  Object.assign(state, { me: d.me, categories: d.categories, methods: d.paymentMethods, currencies: d.currencies });
+}
+
+(async () => {
+  await loadMe();
+  render();
+})();

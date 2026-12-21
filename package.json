@@ -1,0 +1,20 @@
+{
+  "name": "bank-of-dad",
+  "version": "1.0.0",
+  "description": "Family expense claims: kids log what they spent, parents approve and pay them back.",
+  "main": "server.js",
+  "private": true,
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server.js",
+    "dev": "node --disable-warning=ExperimentalWarning --watch server.js",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js",
+    "demo": "node --disable-warning=ExperimentalWarning scripts/seed-demo.js && DATA_DIR=./data-demo node --disable-warning=ExperimentalWarning server.js",
+    "seed-demo": "node --disable-warning=ExperimentalWarning scripts/seed-demo.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}
