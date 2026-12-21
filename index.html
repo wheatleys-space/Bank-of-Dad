@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Bank of Dad</title>
+<meta name="theme-color" content="#1f4d3a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Bank of Dad">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<style>
+  :root {
+    --bg: #f6f3ec; --card: #ffffff; --ink: #1d2420; --muted: #6b726d; --line: #e6e1d6;
+    --brand: #1f4d3a; --brand-2: #2f6b52; --accent: #e9b949; --ok: #2e7d4f; --no: #b8432f; --wait: #b7791f;
+    --radius: 16px; --shadow: 0 1px 2px rgba(0,0,0,.05), 0 4px 14px rgba(0,0,0,.05);
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  body { padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
+  header { background: var(--brand); color: #fff; padding: calc(14px + env(safe-area-inset-top)) 18px 16px;
+    display: flex; align-items: center; justify-content: space-between; }
+  header h1 { margin: 0; font-size: 20px; letter-spacing: .2px; }
+  header .who { font-size: 13px; opacity: .85; }
+  header button { background: rgba(255,255,255,.14); color: #fff; border: 0; border-radius: 10px; padding: 7px 11px; font-size: 13px; }
+  main { padding: 16px; max-width: 640px; margin: 0 auto; }
+  h2 { font-size: 18px; margin: 22px 4px 10px; }
+  h2:first-child { margin-top: 4px; }
+  .card { background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow); padding: 16px; margin-bottom: 12px; }
+  .row { display: flex; gap: 10px; align-items: center; }
+  .row > * { flex: 1; }
+  .between { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+  .muted { color: var(--muted); font-size: 14px; }
+  .small { font-size: 13px; }
+  .big { font-size: 26px; font-weight: 700; }
+  label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
+  input, select, textarea { width: 100%; font: inherit; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: #fff; color: var(--ink); }
+  textarea { min-height: 64px; resize: vertical; }
+  button.primary, button.ghost, button.ok, button.no { font: inherit; font-weight: 600; border: 0; border-radius: 12px; padding: 12px 14px; }
+  button.primary { background: var(--brand); color: #fff; width: 100%; margin-top: 14px; }
+  button.primary:disabled { opacity: .6; }
+  button.ghost { background: transparent; color: var(--brand); padding: 8px 4px; }
+  button.ok { background: var(--ok); color: #fff; }
+  button.no { background: #f3e1dd; color: var(--no); }
+  .pill { display: inline-block; font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 99px; white-space: nowrap; }
+  .pending, .wait { background: #fbf0d9; color: var(--wait); }
+  .approved, .accepted { background: #e2f1e8; color: var(--ok); }
+  .declined { background: #f6e3df; color: var(--no); }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+  .stats .card { margin: 0; }
+  nav { position: fixed; left: 0; right: 0; bottom: 0; background: #fff; border-top: 1px solid var(--line);
+    display: flex; padding-bottom: env(safe-area-inset-bottom); z-index: 5; }
+  nav button { flex: 1; border: 0; background: none; padding: 9px 0 10px; font-size: 12px; color: var(--muted); position: relative; }
+  nav button .ic { display: block; font-size: 22px; line-height: 1.2; }
+  nav button.on { color: var(--brand); font-weight: 700; }
+  nav .badge { position: absolute; top: 4px; left: 54%; background: var(--no); color: #fff; font-size: 11px; font-weight: 700; border-radius: 99px; min-width: 18px; padding: 1px 5px; }
+  .seg { display: flex; background: #ece7dc; border-radius: 12px; padding: 3px; gap: 3px; }
+  .seg button { flex: 1; border: 0; background: none; padding: 9px; border-radius: 10px; font: inherit; font-size: 14px; color: var(--muted); }
+  .seg button.on { background: #fff; color: var(--ink); font-weight: 600; box-shadow: var(--shadow); }
+  .actions { display: flex; gap: 8px; margin-top: 12px; }
+  .actions button { flex: 1; }
+  .item + .item { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
+  .cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+  .cal .dow { text-align: center; font-size: 12px; color: var(--muted); padding-bottom: 4px; }
+  .cal .d { aspect-ratio: 1 / 1.1; border-radius: 10px; background: #faf8f3; border: 1px solid var(--line); padding: 4px; font-size: 13px; display: flex; flex-direction: column; justify-content: space-between; }
+  .cal .d.past { opacity: .45; }
+  .cal .d.today { border-color: var(--brand); border-width: 2px; }
+  .cal .d.blank { background: none; border: 0; }
+  .cal .marks { display: flex; gap: 3px; justify-content: center; min-height: 8px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; }
+  .dot.day { background: var(--accent); }
+  .dot.night { background: var(--brand-2); }
+  .dot.p { opacity: .45; }
+  .legend { display: flex; gap: 14px; font-size: 13px; color: var(--muted); margin-top: 10px; align-items: center; flex-wrap: wrap; }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .empty { text-align: center; color: var(--muted); padding: 22px 10px; }
+  .toast { position: fixed; left: 50%; bottom: calc(90px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--ink); color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 14px; z-index: 20; max-width: 90%; text-align: center; }
+  .sheet-bg { position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 10; display: flex; align-items: flex-end; }
+  .sheet { background: var(--bg); width: 100%; max-width: 640px; margin: 0 auto; border-radius: 20px 20px 0 0; padding: 18px 16px calc(18px + env(safe-area-inset-bottom)); max-height: 90vh; overflow: auto; }
+  .center { min-height: 80vh; display: flex; flex-direction: column; justify-content: center; }
+  .logo { font-size: 44px; text-align: center; }
+  a { color: var(--brand); }
+  img.receipt { max-width: 100%; border-radius: 12px; margin-top: 10px; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
+<script>
+(() => {
+  const $app = document.getElementById("app");
+  const cfg = window.BOD_CONFIG || {};
+  const state = { session: null, me: null, members: [], tab: "money", data: {}, calMonth: null };
+  let sb = null;
+
+  // ---------- helpers ----------
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const money = n => Number(n || 0).toLocaleString("en-AU", { style: "currency", currency: "AUD" });
+  const pad = n => String(n).padStart(2, "0");
+  const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const today = () => ymd(new Date());
+  const parseYmd = s => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
+  const niceDate = s => parseYmd(s).toLocaleDateString("en-AU", { weekday: "short", day: "numeric", month: "short" });
+  const niceTime = t => { const [h, m] = t.split(":").map(Number); const d = new Date(); d.setHours(h, m); return d.toLocaleTimeString("en-AU", { hour: "numeric", minute: "2-digit" }); };
+  const isParent = () => state.me?.role === "parent";
+  const nameOf = email => state.members.find(m => m.email === email)?.name || email;
+  const pill = s => `<span class="pill ${esc(s)}">${esc(s[0].toUpperCase() + s.slice(1))}</span>`;
+  function toast(msg) {
+    const t = document.createElement("div"); t.className = "toast"; t.textContent = msg;
+    document.body.appendChild(t); setTimeout(() => t.remove(), 2600);
+  }
+  function friendly(err) {
+    const m = err?.message || String(err);
+    if (/bod_cabana_no_double|duplicate key/i.test(m)) return "Sorry, the cabana is already booked then.";
+    if (/row-level security/i.test(m)) return "You're not allowed to do that.";
+    if (/Invalid login/i.test(m)) return "That email or password didn't work.";
+    return m;
+  }
+  async function run(fn, okMsg) {
+    try { const r = await fn(); if (r?.error) throw r.error; if (okMsg) toast(okMsg); return r; }
+    catch (e) { toast(friendly(e)); throw e; }
+  }
+
+  // ---------- start ----------
+  if (!cfg.supabaseUrl || !cfg.supabaseKey) {
+    $app.innerHTML = `<main class="center"><div class="logo">🏦</div><div class="card"><h2>Almost ready</h2>
+      <p class="muted">Bank of Dad isn't connected to its database yet. Add the Supabase details to <b>config.js</b>.</p></div></main>`;
+    return;
+  }
+  sb = supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey);
+  let booted = false;
+  sb.auth.onAuthStateChange((_e, session) => {
+    const changed = (session?.user?.id || null) !== (state.session?.user?.id || null);
+    state.session = session;
+    if (changed || !booted) { booted = true; setTimeout(boot, 0); }
+  });
+
+  async function boot() {
+    if (!state.session) return renderLogin();
+    const { data: role, error } = await sb.rpc("bod_claim_first_parent", { p_name: (state.session.user.email || "").split("@")[0] });
+    if (error) { $app.innerHTML = `<main class="center"><div class="card"><h2>Something's not set up</h2><p class="muted">${esc(error.message)}</p></div></main>`; return; }
+    if (!role) return renderNotMember();
+    await loadMembers();
+    state.me = state.members.find(m => m.email === state.session.user.email.toLowerCase());
+    await loadAll();
+    render();
+  }
+
+  // ---------- auth screens ----------
+  function renderLogin(mode = "in") {
+    $app.innerHTML = `<main class="center">
+      <div class="logo">🏦</div>
+      <h1 style="text-align:center;margin:6px 0 18px">Bank of Dad</h1>
+      <div class="card">
+        <div class="seg"><button data-m="in" class="${mode === "in" ? "on" : ""}">Sign in</button><button data-m="up" class="${mode === "up" ? "on" : ""}">Create account</button></div>
+        <form id="f">
+          <label>Email</label><input name="email" type="email" autocomplete="email" required>
+          <label>Password</label><input name="password" type="password" autocomplete="${mode === "in" ? "current-password" : "new-password"}" minlength="6" required>
+          <button class="primary" type="submit">${mode === "in" ? "Sign in" : "Create account"}</button>
+        </form>
+        ${mode === "up" ? `<p class="muted small">Use the email a parent added for you in the app.</p>` : ""}
+      </div></main>`;
+    $app.querySelectorAll(".seg button").forEach(b => b.onclick = () => renderLogin(b.dataset.m));
+    $app.querySelector("#f").onsubmit = async e => {
+      e.preventDefault();
+      const fd = new FormData(e.target), email = fd.get("email").trim().toLowerCase(), password = fd.get("password");
+      const btn = e.target.querySelector("button"); btn.disabled = true;
+      try {
+        if (mode === "in") {
+          await run(() => sb.auth.signInWithPassword({ email, password }));
+        } else {
+          const r = await run(() => sb.auth.signUp({ email, password, options: { emailRedirectTo: location.origin + location.pathname } }));
+          if (!r.data.session) {
+            $app.querySelector(".card").innerHTML = `<h2>Check your email</h2><p class="muted">We've sent a link to <b>${esc(email)}</b>. Tap it to confirm, then come back here and sign in.</p><button class="primary" id="back">Back to sign in</button>`;
+            $app.querySelector("#back").onclick = () => renderLogin("in");
+          }
+        }
+      } catch { btn.disabled = false; }
+    };
+  }
+
+  function renderNotMember() {
+    $app.innerHTML = `<main class="center"><div class="logo">👋</div><div class="card">
+      <h2>Nearly there</h2>
+      <p class="muted">You're signed in as <b>${esc(state.session.user.email)}</b>, but a parent needs to add you to the family first. Ask Mum or Dad to add this email in the Family tab, then tap Try again.</p>
+      <button class="primary" id="again">Try again</button><button class="ghost" id="out" style="width:100%;margin-top:6px">Sign out</button></div></main>`;
+    $app.querySelector("#again").onclick = boot;
+    $app.querySelector("#out").onclick = () => sb.auth.signOut();
+  }
+
+  // ---------- data ----------
+  async function loadMembers() {
+    const { data } = await sb.from("bod_members").select("*").order("role", { ascending: false }).order("name");
+    state.members = data || [];
+  }
+  async function loadAll() {
+    const from = ymd(new Date(Date.now() - 1000 * 60 * 60 * 24 * 60));
+    const [e, c, t] = await Promise.all([
+      sb.from("bod_expenses").select("*").order("created_at", { ascending: false }).limit(300),
+      sb.from("bod_cabana").select("*").gte("booked_on", from).order("booked_on"),
+      sb.from("bod_taxi").select("*").order("ride_date", { ascending: false }).order("ride_time", { ascending: false }).limit(200),
+    ]);
+    state.data = { expenses: e.data || [], cabana: c.data || [], taxi: t.data || [] };
+  }
+  async function refresh() { await loadAll(); render(); }
+
+  // ---------- main shell ----------
+  function render() {
+    const d = state.data;
+    const pend = {
+      money: isParent() ? d.expenses.filter(x => x.status === "pending").length : 0,
+      cabana: isParent() ? d.cabana.filter(x => x.status === "pending").length : 0,
+      taxi: isParent() ? d.taxi.filter(x => x.status === "pending").length : 0,
+    };
+    const tabs = [["money", "💸", "Expenses"], ["cabana", "🏕️", "Cabana"], ["taxi", "🚕", "Dad's Taxi"]];
+    if (isParent()) tabs.push(["family", "👪", "Family"]);
+    $app.innerHTML = `
+      <header><div><h1>Bank of Dad</h1><div class="who">Hi ${esc(state.me.name)}</div></div><button id="out">Sign out</button></header>
+      <main id="view"></main>
+      <nav>${tabs.map(([k, ic, l]) => `<button data-t="${k}" class="${state.tab === k ? "on" : ""}"><span class="ic">${ic}</span>${l}${pend[k] ? `<span class="badge">${pend[k]}</span>` : ""}</button>`).join("")}</nav>`;
+    $app.querySelector("#out").onclick = () => sb.auth.signOut();
+    $app.querySelectorAll("nav button").forEach(b => b.onclick = () => { state.tab = b.dataset.t; render(); window.scrollTo(0, 0); });
+    const view = $app.querySelector("#view");
+    ({ money: viewMoney, cabana: viewCabana, taxi: viewTaxi, family: viewFamily })[state.tab](view);
+  }
+
+  function openSheet(html, bind) {
+    const bg = document.createElement("div"); bg.className = "sheet-bg";
+    bg.innerHTML = `<div class="sheet">${html}</div>`;
+    bg.onclick = e => { if (e.target === bg) bg.remove(); };
+    document.body.appendChild(bg);
+    bind(bg.querySelector(".sheet"), () => bg.remove());
+  }
+
+  // ---------- expenses ----------
+  function expenseItem(x) {
+    return `<div class="item" data-id="${x.id}">
+      <div class="between"><div><b>${esc(x.description)}</b><div class="muted small">${isParent() ? esc(nameOf(x.kid_email)) + " · " : ""}${niceDate(x.spent_on)}</div></div>
+      <div style="text-align:right"><b>${money(x.amount)}</b><div>${pill(x.status)}</div></div></div>
+      ${x.parent_note ? `<div class="muted small" style="margin-top:6px">Note: ${esc(x.parent_note)}</div>` : ""}
+      <div class="actions" style="margin-top:8px">
+        ${x.receipt_path ? `<button class="ghost" data-act="receipt">View receipt</button>` : ""}
+        ${isParent() && x.status === "pending" ? `<button class="no" data-act="decline">Decline</button><button class="ok" data-act="approve">Approve</button>` : ""}
+        ${!isParent() && x.status === "pending" ? `<button class="ghost" data-act="delete">Delete</button>` : ""}
+      </div></div>`;
+  }
+  function viewMoney(v) {
+    const ex = state.data.expenses;
+    let html = "";
+    if (isParent()) {
+      const pending = ex.filter(x => x.status === "pending");
+      html += `<h2>Waiting for approval</h2><div class="card">${pending.length ? pending.map(expenseItem).join("") : `<div class="empty">All caught up 🎉</div>`}</div>`;
+      const kids = state.members.filter(m => m.role === "kid");
+      if (kids.length) {
+        html += `<h2>Approved this month</h2><div class="stats">${kids.map(k => {
+          const tot = ex.filter(x => x.kid_email === k.email && x.status === "approved" && x.spent_on.slice(0, 7) === today().slice(0, 7)).reduce((a, x) => a + Number(x.amount), 0);
+          return `<div class="card"><div class="muted small">${esc(k.name)}</div><div class="big">${money(tot)}</div></div>`;
+        }).join("")}</div>`;
+      }
+      const done = ex.filter(x => x.status !== "pending");
+      html += `<h2>History</h2><div class="card">${done.length ? done.map(expenseItem).join("") : `<div class="empty">Nothing yet</div>`}</div>`;
+    } else {
+      const mine = ex.filter(x => x.kid_email === state.me.email);
+      const month = mine.filter(x => x.status === "approved" && x.spent_on.slice(0, 7) === today().slice(0, 7)).reduce((a, x) => a + Number(x.amount), 0);
+      const waiting = mine.filter(x => x.status === "pending").reduce((a, x) => a + Number(x.amount), 0);
+      html += `<div class="stats"><div class="card"><div class="muted small">Approved this month</div><div class="big">${money(month)}</div></div>
+        <div class="card"><div class="muted small">Waiting</div><div class="big">${money(waiting)}</div></div></div>
+        <button class="primary" id="add" style="margin:0 0 4px">+ Add an expense</button>
+        <h2>My expenses</h2><div class="card">${mine.length ? mine.map(expenseItem).join("") : `<div class="empty">No expenses yet</div>`}</div>`;
+    }
+    v.innerHTML = html;
+    v.querySelector("#add")?.addEventListener("click", addExpense);
+    v.querySelectorAll(".item").forEach(el => {
+      const x = ex.find(e => e.id === el.dataset.id);
+      el.querySelectorAll("[data-act]").forEach(b => b.onclick = () => expenseAction(x, b.dataset.act));
+    });
+  }
+  function addExpense() {
+    openSheet(`<h2 style="margin-top:0">Add an expense</h2><form id="f">
+      <label>What was it?</label><input name="description" required maxlength="120" placeholder="e.g. Lunch with friends">
+      <div class="row"><div><label>Amount ($)</label><input name="amount" type="number" inputmode="decimal" step="0.01" min="0.01" required></div>
+      <div><label>Date</label><input name="spent_on" type="date" value="${today()}" required></div></div>
+      <label>Receipt photo (optional)</label><input name="receipt" type="file" accept="image/*">
+      <button class="primary" type="submit">Send for approval</button></form>`, (s, close) => {
+      s.querySelector("#f").onsubmit = async e => {
+        e.preventDefault();
+        const fd = new FormData(e.target), btn = e.target.querySelector("button"); btn.disabled = true;
+        try {
+          let receipt_path = null;
+          const file = fd.get("receipt");
+          if (file && file.size) {
+            const ext = (file.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "");
+            receipt_path = `${state.me.email}/${Date.now()}.${ext}`;
+            await run(() => sb.storage.from("bod-receipts").upload(receipt_path, file, { contentType: file.type }));
+          }
+          await run(() => sb.from("bod_expenses").insert({ kid_email: state.me.email, description: fd.get("description").trim(), amount: Number(fd.get("amount")), spent_on: fd.get("spent_on"), receipt_path }), "Sent for approval");
+          close(); refresh();
+        } catch { btn.disabled = false; }
+      };
+    });
+  }
+  async function expenseAction(x, act) {
+    if (act === "receipt") {
+      const { data, error } = await sb.storage.from("bod-receipts").createSignedUrl(x.receipt_path, 300);
+      if (error) return toast(friendly(error));
+      return openSheet(`<h2 style="margin-top:0">${esc(x.description)}</h2><img class="receipt" src="${esc(data.signedUrl)}" alt="Receipt"><button class="primary" id="c">Close</button>`, (s, close) => s.querySelector("#c").onclick = close);
+    }
+    if (act === "delete") {
+      if (!confirm("Delete this expense?")) return;
+      if (x.receipt_path) await sb.storage.from("bod-receipts").remove([x.receipt_path]);
+      await run(() => sb.from("bod_expenses").delete().eq("id", x.id), "Deleted"); return refresh();
+    }
+    decide(`${act === "approve" ? "Approve" : "Decline"} ${money(x.amount)} for ${esc(x.description)}?`, async note => {
+      await run(() => sb.from("bod_expenses").update({ status: act === "approve" ? "approved" : "declined", parent_note: note || null, decided_by: state.me.email, decided_at: new Date().toISOString() }).eq("id", x.id), act === "approve" ? "Approved" : "Declined");
+      refresh();
+    }, act);
+  }
+  function decide(title, onGo, act) {
+    openSheet(`<h2 style="margin-top:0">${title}</h2><label>Add a note (optional)</label><textarea id="n" maxlength="200"></textarea>
+      <div class="actions"><button class="ghost" id="c">Cancel</button><button class="${act === "decline" ? "no" : "ok"}" id="g">${act === "decline" ? "Decline" : act === "accept" ? "Accept" : "Approve"}</button></div>`, (s, close) => {
+      s.querySelector("#c").onclick = close;
+      s.querySelector("#g").onclick = async () => { s.querySelector("#g").disabled = true; try { await onGo(s.querySelector("#n").value.trim()); close(); } catch { s.querySelector("#g").disabled = false; } };
+    });
+  }
+
+  // ---------- cabana ----------
+  const purposeLabel = { sleepover: "Sleepover", trainer: "Indoor trainer", other: "Other" };
+  const slotLabel = { day: "Day", night: "Night" };
+  function viewCabana(v) {
+    const now = new Date();
+    if (!state.calMonth) state.calMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+    const m = state.calMonth, y = m.getFullYear(), mo = m.getMonth();
+    const first = (new Date(y, mo, 1).getDay() + 6) % 7, days = new Date(y, mo + 1, 0).getDate();
+    const live = state.data.cabana.filter(b => b.status !== "declined");
+    let cells = ["M", "T", "W", "T", "F", "S", "S"].map(d => `<div class="dow">${d}</div>`).join("");
+    for (let i = 0; i < first; i++) cells += `<div class="d blank"></div>`;
+    for (let d = 1; d <= days; d++) {
+      const ds = ymd(new Date(y, mo, d)), bs = live.filter(b => b.booked_on === ds);
+      const marks = ["day", "night"].map(s => { const b = bs.find(x => x.slot === s); return b ? `<span class="dot ${s} ${b.status === "pending" ? "p" : ""}"></span>` : ""; }).join("");
+      cells += `<div class="d ${ds < today() ? "past" : ""} ${ds === today() ? "today" : ""}" data-d="${ds}"><span>${d}</span><span class="marks">${marks}</span></div>`;
+    }
+    const upcoming = state.data.cabana.filter(b => b.booked_on >= today() && b.status !== "declined");
+    const pending = upcoming.filter(b => b.status === "pending");
+    v.innerHTML = `
+      ${isParent() && pending.length ? `<h2>Waiting for approval</h2><div class="card">${pending.map(cabanaItem).join("")}</div>` : ""}
+      <div class="card">
+        <div class="between" style="align-items:center;margin-bottom:10px">
+          <button class="ghost" id="prev">‹</button><b>${m.toLocaleDateString("en-AU", { month: "long", year: "numeric" })}</b><button class="ghost" id="next">›</button></div>
+        <div class="cal">${cells}</div>
+        <div class="legend"><span><i class="dot day"></i>Day</span><span><i class="dot night"></i>Night</span><span><i class="dot night p"></i>Waiting</span></div>
+        <p class="muted small" style="margin:10px 0 0">Tap a date to book it.</p>
+      </div>
+      <h2>Coming up</h2><div class="card">${upcoming.length ? upcoming.map(cabanaItem).join("") : `<div class="empty">No bookings yet</div>`}</div>`;
+    v.querySelector("#prev").onclick = () => { state.calMonth = new Date(y, mo - 1, 1); render(); };
+    v.querySelector("#next").onclick = () => { state.calMonth = new Date(y, mo + 1, 1); render(); };
+    v.querySelectorAll(".d[data-d]").forEach(el => el.onclick = () => { if (el.dataset.d >= today()) bookCabana(el.dataset.d); else toast("That date has passed"); });
+    v.querySelectorAll(".item").forEach(el => {
+      const b = state.data.cabana.find(x => x.id === el.dataset.id);
+      el.querySelectorAll("[data-act]").forEach(btn => btn.onclick = () => cabanaAction(b, btn.dataset.act));
+    });
+  }
+  function cabanaItem(b) {
+    const mine = b.booked_by === state.me.email;
+    return `<div class="item" data-id="${b.id}"><div class="between"><div><b>${niceDate(b.booked_on)} · ${slotLabel[b.slot]}</b>
+      <div class="muted small">${purposeLabel[b.purpose]} · ${esc(nameOf(b.booked_by))}</div>${b.note ? `<div class="muted small">${esc(b.note)}</div>` : ""}</div>${pill(b.status)}</div>
+      <div class="actions">
+        ${isParent() && b.status === "pending" ? `<button class="no" data-act="decline">Decline</button><button class="ok" data-act="approve">Approve</button>` : ""}
+        ${(isParent() || (mine && b.status === "pending")) ? `<button class="ghost" data-act="delete">${isParent() && !mine ? "Remove" : "Cancel booking"}</button>` : ""}
+      </div></div>`;
+  }
+  function bookCabana(ds) {
+    const taken = state.data.cabana.filter(b => b.booked_on === ds && b.status !== "declined").map(b => b.slot);
+    if (taken.length === 2) return toast("The cabana is fully booked that day");
+    const def = isParent() ? "trainer" : "sleepover";
+    openSheet(`<h2 style="margin-top:0">Book the cabana</h2><p class="muted" style="margin-top:-6px">${niceDate(ds)}</p><form id="f">
+      <label>What for?</label><select name="purpose">${Object.entries(purposeLabel).map(([k, l]) => `<option value="${k}" ${k === def ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <label>When?</label><select name="slot">${["night", "day"].map(s => `<option value="${s}" ${taken.includes(s) ? "disabled" : ""} ${s === (def === "trainer" ? "day" : "night") && !taken.includes(s) ? "selected" : ""}>${slotLabel[s]}${taken.includes(s) ? " (booked)" : ""}</option>`).join("")}</select>
+      <label>How many days or nights in a row?</label><input name="count" type="number" min="1" max="14" value="1" inputmode="numeric">
+      <label>Note (optional)</label><input name="note" maxlength="120" placeholder="e.g. Sleepover with Ella and Mia">
+      <button class="primary" type="submit">${isParent() ? "Book it" : "Ask for approval"}</button></form>`, (s, close) => {
+      s.querySelector("#f").onsubmit = async e => {
+        e.preventDefault();
+        const fd = new FormData(e.target), btn = e.target.querySelector("button"); btn.disabled = true;
+        const count = Math.max(1, Math.min(14, Number(fd.get("count")) || 1)), start = parseYmd(ds);
+        const group_id = crypto.randomUUID();
+        const rows = Array.from({ length: count }, (_, i) => ({
+          group_id, booked_by: state.me.email, booked_on: ymd(new Date(start.getFullYear(), start.getMonth(), start.getDate() + i)),
+          slot: fd.get("slot"), purpose: fd.get("purpose"), note: fd.get("note").trim() || null, status: isParent() ? "approved" : "pending",
+        }));
+        try { await run(() => sb.from("bod_cabana").insert(rows), isParent() ? "Booked" : "Sent for approval"); close(); refresh(); }
+        catch { btn.disabled = false; }
+      };
+    });
+  }
+  async function cabanaAction(b, act) {
+    if (act === "delete") {
+      if (!confirm("Cancel this booking?")) return;
+      await run(() => sb.from("bod_cabana").delete().eq("id", b.id), "Cancelled"); return refresh();
+    }
+    const group = state.data.cabana.filter(x => x.group_id === b.group_id && x.status === "pending");
+    const label = group.length > 1 ? `${group.length} ${b.slot === "night" ? "nights" : "days"} from ${niceDate(group[0].booked_on)}` : niceDate(b.booked_on);
+    decide(`${act === "approve" ? "Approve" : "Decline"} ${esc(nameOf(b.booked_by))}'s ${purposeLabel[b.purpose].toLowerCase()}, ${label}?`, async () => {
+      await run(() => sb.from("bod_cabana").update({ status: act === "approve" ? "approved" : "declined" }).eq("group_id", b.group_id).eq("status", "pending"), act === "approve" ? "Approved" : "Declined");
+      refresh();
+    }, act);
+  }
+
+  // ---------- taxi ----------
+  function taxiItem(t) {
+    return `<div class="item" data-id="${t.id}"><div class="between"><div><b>${niceDate(t.ride_date)} · ${niceTime(t.ride_time)}</b>
+      <div class="small">${esc(t.pickup)} → ${esc(t.dropoff)}</div>
+      <div class="muted small">${isParent() ? esc(nameOf(t.kid_email)) : ""}${t.notes ? (isParent() ? " · " : "") + esc(t.notes) : ""}</div>
+      ${t.driver_note ? `<div class="muted small">Dad says: ${esc(t.driver_note)}</div>` : ""}</div>${pill(t.status)}</div>
+      <div class="actions">
+        ${isParent() && t.status === "pending" ? `<button class="no" data-act="decline">Decline</button><button class="ok" data-act="accept">Accept</button>` : ""}
+        ${!isParent() && t.status === "pending" ? `<button class="ghost" data-act="delete">Cancel request</button>` : ""}
+      </div></div>`;
+  }
+  function viewTaxi(v) {
+    const all = state.data.taxi;
+    const upcoming = all.filter(t => t.ride_date >= today()).sort((a, b) => (a.ride_date + a.ride_time).localeCompare(b.ride_date + b.ride_time));
+    const past = all.filter(t => t.ride_date < today()).slice(0, 20);
+    let html = "";
+    if (isParent()) {
+      const pending = upcoming.filter(t => t.status === "pending");
+      html += `<h2>New requests</h2><div class="card">${pending.length ? pending.map(taxiItem).join("") : `<div class="empty">No new requests 🚗</div>`}</div>`;
+      const booked = upcoming.filter(t => t.status === "accepted");
+      html += `<h2>Booked rides</h2><div class="card">${booked.length ? booked.map(taxiItem).join("") : `<div class="empty">Nothing booked</div>`}</div>`;
+    } else {
+      html += `<button class="primary" id="add" style="margin:0 0 4px">🚕 Book Dad's Taxi</button>
+        <h2>My rides</h2><div class="card">${upcoming.length ? upcoming.map(taxiItem).join("") : `<div class="empty">No rides booked</div>`}</div>`;
+    }
+    if (past.length) html += `<h2>Past rides</h2><div class="card">${past.map(taxiItem).join("")}</div>`;
+    v.innerHTML = html;
+    v.querySelector("#add")?.addEventListener("click", bookTaxi);
+    v.querySelectorAll(".item").forEach(el => {
+      const t = all.find(x => x.id === el.dataset.id);
+      el.querySelectorAll("[data-act]").forEach(b => b.onclick = () => taxiAction(t, b.dataset.act));
+    });
+  }
+  function bookTaxi() {
+    openSheet(`<h2 style="margin-top:0">Book Dad's Taxi</h2><form id="f">
+      <div class="row"><div><label>Date</label><input name="ride_date" type="date" min="${today()}" value="${today()}" required></div>
+      <div><label>Time</label><input name="ride_time" type="time" required></div></div>
+      <label>Pick up from</label><input name="pickup" required maxlength="120" placeholder="e.g. Home">
+      <label>Drop off at</label><input name="dropoff" required maxlength="120" placeholder="e.g. Cheer training">
+      <label>Anything else? (optional)</label><input name="notes" maxlength="160" placeholder="e.g. Bringing Ella too">
+      <button class="primary" type="submit">Send request</button></form>`, (s, close) => {
+      s.querySelector("#f").onsubmit = async e => {
+        e.preventDefault();
+        const fd = new FormData(e.target), btn = e.target.querySelector("button"); btn.disabled = true;
+        try {
+          await run(() => sb.from("bod_taxi").insert({ kid_email: state.me.email, ride_date: fd.get("ride_date"), ride_time: fd.get("ride_time"), pickup: fd.get("pickup").trim(), dropoff: fd.get("dropoff").trim(), notes: fd.get("notes").trim() || null }), "Request sent");
+          close(); refresh();
+        } catch { btn.disabled = false; }
+      };
+    });
+  }
+  async function taxiAction(t, act) {
+    if (act === "delete") {
+      if (!confirm("Cancel this ride request?")) return;
+      await run(() => sb.from("bod_taxi").delete().eq("id", t.id), "Cancelled"); return refresh();
+    }
+    decide(`${act === "accept" ? "Accept" : "Decline"} ${esc(nameOf(t.kid_email))}'s ride on ${niceDate(t.ride_date)} at ${niceTime(t.ride_time)}?`, async note => {
+      await run(() => sb.from("bod_taxi").update({ status: act === "accept" ? "accepted" : "declined", driver_note: note || null, decided_by: state.me.email }).eq("id", t.id), act === "accept" ? "Accepted" : "Declined");
+      refresh();
+    }, act);
+  }
+
+  // ---------- family ----------
+  function viewFamily(v) {
+    v.innerHTML = `<h2>Family</h2><div class="card">${state.members.map(m => `<div class="item between" data-e="${esc(m.email)}">
+        <div><b>${esc(m.name)}</b><div class="muted small">${esc(m.email)} · ${m.role === "parent" ? "Parent" : "Kid"}</div></div>
+        ${m.email !== state.me.email ? `<button class="ghost" data-act="rm">Remove</button>` : `<button class="ghost" data-act="rename">Rename</button>`}</div>`).join("")}</div>
+      <h2>Add someone</h2><div class="card"><form id="f">
+        <label>Name</label><input name="name" required maxlength="40">
+        <label>Email</label><input name="email" type="email" required>
+        <label>Role</label><select name="role"><option value="kid">Kid</option><option value="parent">Parent</option></select>
+        <button class="primary" type="submit">Add to family</button></form>
+        <p class="muted small">Once added, they open the app and choose <b>Create account</b> with this email.</p></div>`;
+    v.querySelector("#f").onsubmit = async e => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      try {
+        await run(() => sb.from("bod_members").insert({ name: fd.get("name").trim(), email: fd.get("email").trim().toLowerCase(), role: fd.get("role") }), "Added");
+        await loadMembers(); render();
+      } catch {}
+    };
+    v.querySelectorAll("[data-act]").forEach(b => b.onclick = async () => {
+      const email = b.closest("[data-e]").dataset.e, m = state.members.find(x => x.email === email);
+      if (b.dataset.act === "rename") {
+        const name = prompt("Your name in the app", m.name); if (!name?.trim()) return;
+        await run(() => sb.from("bod_members").update({ name: name.trim() }).eq("email", email), "Saved");
+        await loadMembers(); state.me = state.members.find(x => x.email === state.me.email); return render();
+      }
+      if (!confirm(`Remove ${m.name}? Their expenses, bookings and rides will be deleted too.`)) return;
+      await run(() => sb.from("bod_members").delete().eq("email", email), "Removed");
+      await loadMembers(); refresh();
+    });
+  }
+
+  // refresh when coming back to the app
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && state.me) refresh(); });
+})();
+</script>
+</body>
+</html>
