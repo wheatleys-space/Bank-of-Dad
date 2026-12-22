@@ -68,6 +68,16 @@ Nothing else is needed:
 - **Receipt reading** runs on the phone itself. The reader (about 7 MB) downloads from your own Worker the first time and is cached afterwards. Photos are never sent to a third party.
 - **Reminders** are checked every 10 minutes by a Cloudflare Cron Trigger. Each family's reminder goes out in its chosen hour, in its own time zone.
 
+## Deploying from a computer instead
+
+With just a Cloudflare API token (permissions: Workers Scripts, Workers KV Storage and D1 set to **Edit**, plus Account Settings set to **Read**), you can deploy without connecting GitHub:
+
+```bash
+CLOUDFLARE_API_TOKEN=… CLOUDFLARE_ACCOUNT_ID=… node scripts/deploy-direct.js
+```
+
+This creates the database and storage if they're missing and puts the site's files in a KV namespace, which the Worker serves itself. Run it again to update the site. Your data is kept. The family's copy at `bank-of-dad.bank-of-dad.workers.dev` was deployed this way.
+
 ## Trying the Cloudflare version on your computer
 
 ```bash
