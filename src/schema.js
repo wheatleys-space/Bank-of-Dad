@@ -1,7 +1,7 @@
 // Database schema. The same SQL runs on Cloudflare D1 and, for local use and tests, on Node's built-in SQLite.
 // Each statement is applied with CREATE ... IF NOT EXISTS, so this is safe to run on every cold start.
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS families (
@@ -14,6 +14,8 @@ CREATE TABLE IF NOT EXISTS families (
   reminder_weekday   INTEGER NOT NULL DEFAULT 0,
   last_reminder_on   TEXT,
   shopping_approver_id INTEGER,
+  cabana_check_in    INTEGER NOT NULL DEFAULT 18,
+  cabana_check_out   INTEGER NOT NULL DEFAULT 8,
   created_at         TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS users (
@@ -135,6 +137,10 @@ CREATE TABLE IF NOT EXISTS cabana_bookings (
   status       TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','cancelled')),
   cancelled_by INTEGER REFERENCES users(id),
   cancelled_at TEXT,
+  late_checkout   TEXT,
+  late_status     TEXT CHECK (late_status IN ('pending','approved','declined')),
+  late_note       TEXT,
+  late_decided_by INTEGER REFERENCES users(id),
   created_at   TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS shopping_items (
@@ -172,6 +178,12 @@ const ADDED_COLUMNS = [
   'ALTER TABLE notify_prefs ADD COLUMN bookings INTEGER NOT NULL DEFAULT 1',
   'ALTER TABLE notify_prefs ADD COLUMN shopping INTEGER NOT NULL DEFAULT 1',
   'ALTER TABLE families ADD COLUMN shopping_approver_id INTEGER',
+  'ALTER TABLE families ADD COLUMN cabana_check_in INTEGER NOT NULL DEFAULT 18',
+  'ALTER TABLE families ADD COLUMN cabana_check_out INTEGER NOT NULL DEFAULT 8',
+  'ALTER TABLE cabana_bookings ADD COLUMN late_checkout TEXT',
+  "ALTER TABLE cabana_bookings ADD COLUMN late_status TEXT CHECK (late_status IN ('pending','approved','declined'))",
+  'ALTER TABLE cabana_bookings ADD COLUMN late_note TEXT',
+  'ALTER TABLE cabana_bookings ADD COLUMN late_decided_by INTEGER REFERENCES users(id)',
 ];
 
 export const STATEMENTS = SCHEMA.split(';').map((s) => s.trim()).filter(Boolean);

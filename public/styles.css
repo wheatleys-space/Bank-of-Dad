@@ -394,3 +394,8 @@ label.check { display: flex; align-items: center; gap: .6rem; font-weight: 500; 
 .shop-declined summary { cursor: pointer; list-style: none; }
 .shop-declined summary h2 { display: inline; }
 .shop-declined[open] summary { margin-bottom: .5rem; }
+
+.booking .late { font-weight: 600; }
+.booking .late.pending { color: var(--st-pending-ink); }
+.booking .late.ok { color: var(--st-approved-ink); }
+.booking .late.no { color: var(--ink-2); }

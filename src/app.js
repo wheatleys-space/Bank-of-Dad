@@ -140,7 +140,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     c.set('token', token);
     c.set('user', token ? await one(`
       SELECT u.id, u.family_id, u.role, u.name, u.username, u.last_currency,
-             f.name AS family_name, f.currency, f.time_zone, f.shopping_approver_id
+             f.name AS family_name, f.currency, f.time_zone, f.shopping_approver_id, f.cabana_check_in, f.cabana_check_out
       FROM sessions s JOIN users u ON u.id = s.user_id JOIN families f ON f.id = u.family_id
       WHERE s.token = ? AND s.expires_at > ? AND u.active = 1`, token, new Date(now()).toISOString()) : null);
     await next();
@@ -171,7 +171,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     return token;
   }
   const sessionUser = (token) => one(`
-    SELECT u.id, u.family_id, u.role, u.name, u.username, u.last_currency, f.name AS family_name, f.currency, f.time_zone, f.shopping_approver_id
+    SELECT u.id, u.family_id, u.role, u.name, u.username, u.last_currency, f.name AS family_name, f.currency, f.time_zone, f.shopping_approver_id, f.cabana_check_in, f.cabana_check_out
     FROM sessions s JOIN users u ON u.id = s.user_id JOIN families f ON f.id = u.family_id WHERE s.token = ?`, token);
 
   async function publicMe(u) {
@@ -179,7 +179,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     return {
       shopping: { approver_id: shopper?.id ?? null, approver_name: shopper?.name ?? null, can_decide: canDecideShopping(u, shopper) },
       id: u.id, role: u.role, name: u.name, username: u.username,
-      family: { name: u.family_name, currency: u.currency, time_zone: u.time_zone },
+      family: { name: u.family_name, currency: u.currency, time_zone: u.time_zone, cabana: cabanaTimes(u) },
       // New claims default to the currency this person used last.
       last_currency: CURRENCIES.includes(u.last_currency) ? u.last_currency : u.currency,
     };
@@ -195,6 +195,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     const guess = parents.filter((p) => /^(mel|mum|mom|mummy|mommy)\b/i.test(p.name.trim()));
     return guess.length === 1 ? guess[0] : null;
   }
+  const cabanaTimes = (u) => ({ check_in: u.cabana_check_in ?? 18, check_out: u.cabana_check_out ?? 8 });
   const canDecideShopping = (u, approver) => (approver ? approver.id === u.id : u.role === 'parent');
 
   // ---------- helpers ----------
@@ -367,6 +368,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     return c.json({
       name: me.family_name, currency: me.currency, time_zone: me.time_zone,
       shopping_approver_id: me.shopping_approver_id ?? null,
+      cabana: cabanaTimes(me),
       members: members.map((m) => ({ ...m, active: !!m.active })),
       reminders: { frequency: f.reminder_frequency, hour: f.reminder_hour, weekday: f.reminder_weekday },
       has_claims: !!(await one('SELECT 1 AS x FROM expenses WHERE family_id = ? LIMIT 1', me.family_id)),
@@ -391,6 +393,12 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     if (!Number.isInteger(hour) || hour < 0 || hour > 23) throw bad('Reminder hour must be 0–23');
     const weekday = rem.weekday !== undefined ? Number(rem.weekday) : cur.reminder_weekday;
     if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6) throw bad('Reminder day must be 0–6');
+    const cab = { ...cabanaTimes(me), ...(b.cabana || {}) };
+    for (const k of ['check_in', 'check_out']) {
+      cab[k] = Number(cab[k]);
+      if (!Number.isInteger(cab[k]) || cab[k] < 0 || cab[k] > 23) throw bad('Cabana times must be whole hours');
+    }
+    if (cab.check_out >= cab.check_in) throw bad('Cabana check-out (in the morning) must be earlier in the day than check-in');
     let approverId = me.shopping_approver_id ?? null;
     if (b.shopping_approver_id !== undefined) {
       approverId = b.shopping_approver_id === null || b.shopping_approver_id === '' ? null : intId(b.shopping_approver_id);
@@ -401,8 +409,9 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     const scheduleChanged = frequency !== cur.reminder_frequency || hour !== cur.reminder_hour
       || weekday !== cur.reminder_weekday || tz !== me.time_zone;
     await run(`UPDATE families SET name = ?, currency = ?, time_zone = ?, reminder_frequency = ?, reminder_hour = ?, reminder_weekday = ?,
-      shopping_approver_id = ? ${scheduleChanged ? ', last_reminder_on = NULL' : ''} WHERE id = ?`, name, currency, tz, frequency, hour, weekday, approverId, me.family_id);
-    return c.json({ name, currency, time_zone: tz, shopping_approver_id: approverId, reminders: { frequency, hour, weekday } });
+      shopping_approver_id = ?, cabana_check_in = ?, cabana_check_out = ? ${scheduleChanged ? ', last_reminder_on = NULL' : ''} WHERE id = ?`,
+    name, currency, tz, frequency, hour, weekday, approverId, cab.check_in, cab.check_out, me.family_id);
+    return c.json({ name, currency, time_zone: tz, shopping_approver_id: approverId, cabana: cab, reminders: { frequency, hour, weekday } });
   });
 
   app.post('/api/members', requireParent, async (c) => {
@@ -740,6 +749,8 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     return `${h % 12 || 12}${m ? `:${String(m).padStart(2, '0')}` : ''}${h < 12 ? 'am' : 'pm'}`;
   };
   const when = (iso) => `${dayName(iso)}, ${timeName(iso)}`;
+  /** "18:00" → "6pm" */
+  const clock = (hhmm) => timeName(`0000-00-00T${hhmm}`);
   const dayRange = (a, b) => (a === b ? dayName(a) : `${dayName(a)} – ${dayName(b)}`);
   const notify = (c, userIds, payload) => later(c, () => notifier.sendToUsers(userIds, payload, 'bookings'));
 
@@ -821,12 +832,48 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     return c.json(shapeTaxi(await loadTaxi(me, t.id)));
   });
 
-  const cabanaSelect = `SELECT k.*, u.name AS user_name, x.name AS cancelled_by_name
-    FROM cabana_bookings k JOIN users u ON u.id = k.user_id LEFT JOIN users x ON x.id = k.cancelled_by`;
-  const shapeCabana = (k) => ({
-    id: k.id, user_id: k.user_id, user_name: k.user_name, created_by: k.created_by,
-    start_date: k.start_date, end_date: k.end_date, note: k.note, status: k.status, cancelled_by_name: k.cancelled_by_name,
-  });
+  // The Cabana is booked by the night: check in on the first evening, check out on the
+  // morning after the last night. start_date/end_date are the first and last nights.
+  const cabanaSelect = `SELECT k.*, u.name AS user_name, x.name AS cancelled_by_name, l.name AS late_decided_by_name
+    FROM cabana_bookings k JOIN users u ON u.id = k.user_id LEFT JOIN users x ON x.id = k.cancelled_by
+    LEFT JOIN users l ON l.id = k.late_decided_by`;
+  const hh = (h) => `${String(h).padStart(2, '0')}:00`;
+  const nextDay = (iso) => new Date(Date.parse(`${iso}T00:00:00Z`) + 864e5).toISOString().slice(0, 10);
+  const shapeCabana = (k, fam) => {
+    const t = cabanaTimes(fam);
+    const out = nextDay(k.end_date);
+    return {
+      id: k.id, user_id: k.user_id, user_name: k.user_name, created_by: k.created_by,
+      start_date: k.start_date, end_date: k.end_date, check_out_date: out, nights: Math.round((Date.parse(out) - Date.parse(k.start_date)) / 864e5),
+      check_in_at: `${k.start_date}T${hh(t.check_in)}`,
+      check_out_at: `${out}T${k.late_status === 'approved' && k.late_checkout ? k.late_checkout : hh(t.check_out)}`,
+      late_checkout: k.late_checkout, late_status: k.late_status, late_note: k.late_note, late_decided_by_name: k.late_decided_by_name,
+      note: k.note, status: k.status, cancelled_by_name: k.cancelled_by_name,
+    };
+  };
+  const stayText = (k, fam) => {
+    const t = cabanaTimes(fam);
+    return `${dayName(k.start_date)} ${clock(hh(t.check_in))} → ${dayName(nextDay(k.end_date))} ${clock(
+      k.late_status === 'approved' && k.late_checkout ? k.late_checkout : hh(t.check_out))}`;
+  };
+  /** A late checkout must be after the usual check-out and before the next check-in. */
+  function lateTime(v, fam) {
+    const t = cabanaTimes(fam);
+    const s = String(v ?? '');
+    const m = /^(\d{2}):(\d{2})$/.exec(s);
+    const mins = m ? Number(m[1]) * 60 + Number(m[2]) : NaN;
+    if (!m || Number(m[2]) > 59 || mins <= t.check_out * 60 || mins > (t.check_in - 1) * 60) {
+      throw bad(`A late checkout must be after ${clock(hh(t.check_out))} and no later than ${clock(hh(t.check_in - 1))}`);
+    }
+    return s;
+  }
+  async function loadCabana(me, id) {
+    const k = await one(`${cabanaSelect} WHERE k.id = ? AND k.family_id = ?`, intId(id), me.family_id);
+    if (!k) throw new HttpError(404, 'Booking not found');
+    return k;
+  }
+  const ownsBooking = (me, k) => me.role === 'parent' || k.user_id === me.id || k.created_by === me.id;
+  const cabanaNotify = (c, ids, k, payload) => notify(c, ids, { url: '/#/bookings/cabana', tag: `cabana-${k.id}`, ...payload });
 
   app.get('/api/cabana', requireUser, async (c) => {
     const me = c.get('user');
@@ -835,7 +882,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     const to = c.req.query('to') ? isoDate(c.req.query('to'), 'To') : '9999-12-31';
     const rows = await all(`${cabanaSelect} WHERE k.family_id = ? AND k.status = 'active' AND k.end_date >= ? AND k.start_date <= ?
       ORDER BY k.start_date LIMIT 500`, me.family_id, from, to);
-    return c.json(rows.map(shapeCabana));
+    return c.json(rows.map((k) => shapeCabana(k, me)));
   });
 
   app.post('/api/cabana', requireUser, async (c) => {
@@ -846,47 +893,111 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
       who = await one('SELECT id, name FROM users WHERE id = ? AND family_id = ? AND active = 1', intId(b.user_id), me.family_id);
       if (!who) throw bad('Unknown family member');
     }
-    const start = isoDate(b.start_date, 'First day');
-    const end = isoDate(b.end_date || b.start_date, 'Last day');
-    if (start < today(me)) throw bad("You can't book days that have already gone");
-    if (end < start) throw bad('The last day must be on or after the first day');
-    if ((Date.parse(end) - Date.parse(start)) / 864e5 > 60) throw bad('A booking can be at most 60 days');
+    const start = isoDate(b.start_date, 'Check-in day');
+    let end;
+    if (b.check_out_date !== undefined) {
+      const out = isoDate(b.check_out_date, 'Check-out day');
+      if (out <= start) throw bad('Check-out must be at least the morning after check-in');
+      end = new Date(Date.parse(`${out}T00:00:00Z`) - 864e5).toISOString().slice(0, 10);
+    } else {
+      end = isoDate(b.end_date || b.start_date, 'Last night');
+    }
+    if (start < today(me)) throw bad("You can't book nights that have already gone");
+    if (end < start) throw bad('The last night must be on or after the first night');
+    if ((Date.parse(end) - Date.parse(start)) / 864e5 >= 60) throw bad('A booking can be at most 60 nights');
     const note = str(b.note, 'Note', { max: 300, required: false });
+    const late = b.late_checkout ? lateTime(b.late_checkout, me) : null;
+    const lateStatus = late ? (me.role === 'parent' ? 'approved' : 'pending') : null;
     // First come, first served: the insert only happens if no active booking overlaps.
-    const r = await run(`INSERT INTO cabana_bookings (family_id, user_id, created_by, start_date, end_date, note)
-      SELECT ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM cabana_bookings
+    const r = await run(`INSERT INTO cabana_bookings (family_id, user_id, created_by, start_date, end_date, note, late_checkout, late_status, late_decided_by)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM cabana_bookings
         WHERE family_id = ? AND status = 'active' AND start_date <= ? AND end_date >= ?)`,
-    me.family_id, who.id, me.id, start, end, note, me.family_id, end, start);
+    me.family_id, who.id, me.id, start, end, note, late, lateStatus, lateStatus === 'approved' ? me.id : null, me.family_id, end, start);
     if (r.meta.changes !== 1) {
       const clash = await one(`${cabanaSelect} WHERE k.family_id = ? AND k.status = 'active' AND k.start_date <= ? AND k.end_date >= ? ORDER BY k.start_date LIMIT 1`,
         me.family_id, end, start);
-      throw new HttpError(409, clash ? `Sorry, ${clash.user_name} already has the Cabana ${dayRange(clash.start_date, clash.end_date)}.` : 'Those days are already booked.');
+      throw new HttpError(409, clash ? `Sorry, ${clash.user_name} already has the Cabana ${stayText(clash, me)}.` : 'Those nights are already booked.');
     }
-    const k = await one(`${cabanaSelect} WHERE k.id = ?`, r.meta.last_row_id);
+    const k = await loadCabana(me, r.meta.last_row_id);
     const others = (await all('SELECT id FROM users WHERE family_id = ? AND active = 1 AND id != ?', me.family_id, me.id)).map((u) => u.id);
     const parents = await notifier.parentsOf(me.family_id);
     // Parents hear about every booking; whoever it's for hears if someone else booked it for them.
     const toNotify = others.filter((id) => parents.includes(id) || id === who.id);
-    notify(c, toNotify, {
+    cabanaNotify(c, toNotify, k, {
       title: `🏖️ ${who.id === me.id ? me.name : `${me.name} booked ${who.name}`} ${who.id === me.id ? 'booked' : 'into'} the Cabana`,
-      body: `${dayRange(start, end)}${note ? ` · ${note}` : ''}`, url: '/#/bookings/cabana', tag: `cabana-${k.id}`,
+      body: `${stayText(k, me)}${lateStatus === 'pending' ? ` · asking for a late checkout at ${clock(late)}` : ''}${note ? ` · ${note}` : ''}`,
     });
-    return c.json(shapeCabana(k), 201);
+    return c.json(shapeCabana(k, me), 201);
   });
 
   app.post('/api/cabana/:id/cancel', requireUser, async (c) => {
     const me = c.get('user');
-    const k = await one(`${cabanaSelect} WHERE k.id = ? AND k.family_id = ?`, intId(c.req.param('id')), me.family_id);
-    if (!k) throw new HttpError(404, 'Booking not found');
-    if (me.role !== 'parent' && k.user_id !== me.id && k.created_by !== me.id) throw new HttpError(403, 'You can only cancel your own bookings');
+    const k = await loadCabana(me, c.req.param('id'));
+    if (!ownsBooking(me, k)) throw new HttpError(403, 'You can only cancel your own bookings');
     if (k.status !== 'active') throw bad('This booking is already cancelled');
     await run(`UPDATE cabana_bookings SET status = 'cancelled', cancelled_by = ?, cancelled_at = datetime('now') WHERE id = ?`, me.id, k.id);
     if (k.user_id !== me.id) {
-      notify(c, [k.user_id], { title: `🏖️ ${me.name} cancelled your Cabana booking`, body: dayRange(k.start_date, k.end_date), url: '/#/bookings/cabana', tag: `cabana-${k.id}` });
+      cabanaNotify(c, [k.user_id], k, { title: `🏖️ ${me.name} cancelled your Cabana booking`, body: stayText(k, me) });
     } else if (me.role === 'child') {
-      notify(c, await notifier.parentsOf(me.family_id), { title: `🏖️ ${me.name} cancelled their Cabana booking`, body: dayRange(k.start_date, k.end_date), url: '/#/bookings/cabana', tag: `cabana-${k.id}` });
+      cabanaNotify(c, await notifier.parentsOf(me.family_id), k, { title: `🏖️ ${me.name} cancelled their Cabana booking`, body: stayText(k, me) });
     }
-    return c.json(shapeCabana(await one(`${cabanaSelect} WHERE k.id = ?`, k.id)));
+    return c.json(shapeCabana(await loadCabana(me, k.id), me));
+  });
+
+  // Ask for (or withdraw) a late checkout. A parent's request is approved straight away.
+  app.post('/api/cabana/:id/late-checkout', requireUser, async (c) => {
+    const me = c.get('user');
+    const k = await loadCabana(me, c.req.param('id'));
+    if (!ownsBooking(me, k)) throw new HttpError(403, 'You can only change your own bookings');
+    if (k.status !== 'active') throw bad('This booking is cancelled');
+    const b = await body(c);
+    if (b.time === null || b.time === '') {
+      await run('UPDATE cabana_bookings SET late_checkout = NULL, late_status = NULL, late_note = NULL, late_decided_by = NULL WHERE id = ?', k.id);
+      return c.json(shapeCabana(await loadCabana(me, k.id), me));
+    }
+    const late = lateTime(b.time, me);
+    if (nextDay(k.end_date) < today(me)) throw bad('This stay is already over');
+    const auto = me.role === 'parent';
+    await run('UPDATE cabana_bookings SET late_checkout = ?, late_status = ?, late_note = NULL, late_decided_by = ? WHERE id = ?',
+      late, auto ? 'approved' : 'pending', auto ? me.id : null, k.id);
+    const updated = await loadCabana(me, k.id);
+    const leaving = `${dayName(nextDay(k.end_date))}, ${clock(late)}`;
+    if (auto) {
+      if (k.user_id !== me.id) cabanaNotify(c, [k.user_id], k, { title: `🏖️ Late checkout: ${leaving}`, body: `${me.name} gave you a late checkout from the Cabana.` });
+    } else {
+      cabanaNotify(c, (await notifier.parentsOf(me.family_id)), k, { title: `🏖️ ${me.name} asks for a late checkout`, body: `Leaving the Cabana at ${leaving} instead of ${clock(hh(cabanaTimes(me).check_out))}` });
+    }
+    return c.json(shapeCabana(updated, me));
+  });
+
+  app.post('/api/cabana/:id/late-checkout/decision', requireParent, async (c) => {
+    const me = c.get('user');
+    const k = await loadCabana(me, c.req.param('id'));
+    if (k.late_status !== 'pending') throw bad('There is no late checkout waiting for an answer');
+    const b = await body(c);
+    if (!['approve', 'decline'].includes(b.decision)) throw bad('Decision must be approve or decline');
+    const note = str(b.note, 'Note', { max: 200, required: false });
+    const status = b.decision === 'approve' ? 'approved' : 'declined';
+    await run(`UPDATE cabana_bookings SET late_status = ?, late_note = ?, late_decided_by = ? WHERE id = ? AND late_status = 'pending'`, status, note, me.id, k.id);
+    const leaving = `${dayName(nextDay(k.end_date))}, ${clock(k.late_checkout)}`;
+    cabanaNotify(c, [k.user_id], k, {
+      title: status === 'approved' ? `🏖️ Late checkout approved: ${leaving}` : '🏖️ No late checkout this time',
+      body: note || (status === 'approved' ? `${me.name} said yes.` : `Check-out is at ${clock(hh(cabanaTimes(me).check_out))} as usual.`),
+    });
+    return c.json(shapeCabana(await loadCabana(me, k.id), me));
+  });
+
+  // Counts for the menu badges.
+  app.get('/api/counts', requireUser, async (c) => {
+    const me = c.get('user');
+    const parent = me.role === 'parent';
+    const shopper = await shoppingApprover(me);
+    const [lifts, late, shop] = await Promise.all([
+      parent ? one("SELECT COUNT(*) AS n FROM taxi_bookings WHERE family_id = ? AND status = 'pending' AND pickup_at >= ?", me.family_id, today(me)) : { n: 0 },
+      parent ? one("SELECT COUNT(*) AS n FROM cabana_bookings WHERE family_id = ? AND status = 'active' AND late_status = 'pending' AND end_date >= ?", me.family_id, today(me)) : { n: 0 },
+      canDecideShopping(me, shopper) ? one("SELECT COUNT(*) AS n FROM shopping_items WHERE family_id = ? AND status = 'pending'", me.family_id) : { n: 0 },
+    ]);
+    return c.json({ bookings: lifts.n + late.n, shopping: shop.n });
   });
 
   // ---------- Mum's Shopping List ----------

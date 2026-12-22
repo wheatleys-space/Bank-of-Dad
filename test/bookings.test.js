@@ -60,7 +60,7 @@ test("Dad's Taxi and Cabana bookings", async (t) => {
   // Overlaps are refused, first come first served
   r = await ben.post('/api/cabana', { start_date: '2030-01-05', end_date: '2030-01-07' });
   assert.equal(r.status, 409);
-  assert.match(r.body.error, /Amy already has the Cabana Thu,? 3 Jan – Sat,? 5 Jan/);
+  assert.match(r.body.error, /Amy already has the Cabana Thu,? 3 Jan 6pm → Sun,? 6 Jan 8am/);
   assert.equal((await ben.post('/api/cabana', { start_date: '2030-01-06', end_date: '2030-01-06' })).status, 201, 'the next day is free');
   assert.equal((await ben.post('/api/cabana', { start_date: '2020-01-06' })).status, 400, 'past');
   assert.equal((await ben.post('/api/cabana', { start_date: '2030-02-06', end_date: '2030-02-01' })).status, 400);
@@ -81,6 +81,56 @@ test("Dad's Taxi and Cabana bookings", async (t) => {
   await settle();
   assert.equal(sent.at(-1).title, '🏖️ Dad booked Amy into the Cabana');
   assert.equal((await amy.post(`/api/cabana/${r.body.id}/cancel`)).status, 200, 'kids can cancel bookings made for them');
+
+  // ---- Nights, check-in/out times and late checkout ----
+  r = await ben.post('/api/cabana', { start_date: '2030-05-01', check_out_date: '2030-05-03', note: 'Two nights' });
+  assert.equal(r.status, 201);
+  const stay = r.body;
+  assert.equal(stay.nights, 2);
+  assert.equal(stay.check_in_at, '2030-05-01T18:00');
+  assert.equal(stay.check_out_at, '2030-05-03T08:00');
+  assert.equal((await amy.post('/api/cabana', { start_date: '2030-05-03', check_out_date: '2030-05-04' })).status, 201, 'someone can check in the evening another checks out');
+  assert.equal((await amy.post('/api/cabana', { start_date: '2030-05-02', check_out_date: '2030-05-02' })).status, 400, 'at least one night');
+  // Ask for a late checkout: must be after 8am and no later than 5pm, before the next 6pm check-in
+  assert.equal((await ben.post(`/api/cabana/${stay.id}/late-checkout`, { time: '18:00' })).status, 400);
+  assert.equal((await ben.post(`/api/cabana/${stay.id}/late-checkout`, { time: '07:00' })).status, 400);
+  assert.equal((await amy.post(`/api/cabana/${stay.id}/late-checkout`, { time: '11:00' })).status, 403, "not someone else's booking");
+  sent.length = 0;
+  r = await ben.post(`/api/cabana/${stay.id}/late-checkout`, { time: '11:00' });
+  assert.equal(r.body.late_status, 'pending');
+  assert.equal(r.body.check_out_at, '2030-05-03T08:00', 'still 8am until approved');
+  await settle();
+  assert.deepEqual(sent.map((x) => x.to), ['https://push.example/dad']);
+  assert.equal(sent[0].title, '🏖️ Ben asks for a late checkout');
+  assert.match(sent[0].body, /Leaving the Cabana at Fri,? 3 May, 11am instead of 8am/);
+  assert.equal((await ben.post(`/api/cabana/${stay.id}/late-checkout/decision`, { decision: 'approve' })).status, 403, 'kids cannot approve');
+  r = await dad.post(`/api/cabana/${stay.id}/late-checkout/decision`, { decision: 'approve', note: 'Enjoy the sleep-in' });
+  assert.equal(r.body.late_status, 'approved');
+  assert.equal(r.body.check_out_at, '2030-05-03T11:00');
+  await settle();
+  assert.equal(sent.at(-1).to, 'https://push.example/ben');
+  assert.match(sent.at(-1).title, /Late checkout approved: Fri,? 3 May, 11am/);
+  assert.equal(sent.at(-1).body, 'Enjoy the sleep-in');
+  assert.equal((await dad.post(`/api/cabana/${stay.id}/late-checkout/decision`, { decision: 'decline' })).status, 400, 'already answered');
+  // Asking again needs a fresh approval; a decline keeps the usual time
+  await ben.post(`/api/cabana/${stay.id}/late-checkout`, { time: '17:00' });
+  r = await dad.post(`/api/cabana/${stay.id}/late-checkout/decision`, { decision: 'decline' });
+  assert.equal(r.body.check_out_at, '2030-05-03T08:00');
+  await settle();
+  assert.equal(sent.at(-1).title, '🏖️ No late checkout this time');
+  // Requests can be made when booking; parents' own are approved straight away
+  r = await amy.post('/api/cabana', { start_date: '2030-06-01', check_out_date: '2030-06-02', late_checkout: '12:00' });
+  assert.equal(r.body.late_status, 'pending');
+  assert.equal((await dad.get('/api/counts')).body.bookings, 1, 'the late checkout is waiting');
+  r = await dad.post('/api/cabana', { start_date: '2030-07-01', check_out_date: '2030-07-02', late_checkout: '14:00' });
+  assert.equal(r.body.check_out_at, '2030-07-02T14:00');
+  // The family can change the usual times
+  assert.equal((await dad.patch('/api/family', { cabana: { check_in: 9, check_out: 10 } })).status, 400);
+  await dad.patch('/api/family', { cabana: { check_in: 17, check_out: 10 } });
+  r = (await ben.get('/api/cabana')).body.find((k) => k.id === stay.id);
+  assert.equal(r.check_in_at, '2030-05-01T17:00');
+  assert.equal(r.check_out_at, '2030-05-03T10:00');
+  assert.deepEqual((await ben.get('/api/me')).body.me.family.cabana, { check_in: 17, check_out: 10 });
 
   // Booking notifications can be switched off
   await ben.patch('/api/me/notifications', { bookings: false });

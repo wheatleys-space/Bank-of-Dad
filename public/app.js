@@ -335,11 +335,11 @@ async function refreshMeta() {
     const bal = await GET('/api/balances');
     state.children = bal;
     state.pendingCount = bal.reduce((s, b) => s + b.pending_count, 0);
-    state.pendingLifts = (await GET('/api/taxi?scope=pending').catch(() => [])).length;
   }
-  // Whoever runs the shopping list sees how many items are waiting for them.
-  state.pendingShopping = state.me?.shopping?.can_decide
-    ? (await GET('/api/shopping').catch(() => [])).filter((i) => i.status === 'pending').length : 0;
+  // Lift requests and late checkouts waiting for a parent; shopping items waiting for whoever runs the list.
+  const counts = state.me ? await GET('/api/counts').catch(() => ({})) : {};
+  state.pendingLifts = counts.bookings || 0;
+  state.pendingShopping = counts.shopping || 0;
 }
 
 async function renderChrome(path) {
@@ -1124,6 +1124,10 @@ async function viewFamily() {
             <option value="">${state.me.shopping.approver_name && !fam.shopping_approver_id ? `Automatic (${state.me.shopping.approver_name})` : 'Any parent'}</option>
             ${parents.filter((m) => m.active).map((m) => html`<option value="${m.id}" ${raw(m.id === fam.shopping_approver_id ? 'selected' : '')}>${m.name}</option>`)}</select>
             <div class="hint">Decides what goes on Mum's Shopping List. Their own items go straight on.</div></div>
+          <div class="inline-fields">
+            <div class="field"><label for="fam-cin">🏖️ Cabana check-in</label><select id="fam-cin" name="cabana_check_in">${Array.from({ length: 24 }, (_, h) => html`<option value="${h}" ${raw(h === fam.cabana.check_in ? 'selected' : '')}>${hourName(h)}</option>`)}</select></div>
+            <div class="field"><label for="fam-cout">🏖️ Cabana check-out</label><select id="fam-cout" name="cabana_check_out">${Array.from({ length: 24 }, (_, h) => html`<option value="${h}" ${raw(h === fam.cabana.check_out ? 'selected' : '')}>${hourName(h)}</option>`)}</select></div>
+          </div>
           <div class="field"><label for="fam-tz">Time zone</label><select id="fam-tz" name="time_zone">${timeZoneOptions(fam.time_zone)}</select>
             <div class="hint">Used for reminder times and for what counts as “today”.</div></div>
           <button class="btn primary">Save</button></form></section>
@@ -1172,7 +1176,8 @@ async function viewFamily() {
   $('#fam-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     await busy(e.submitter, async () => {
-      const r = await PATCH('/api/family', Object.fromEntries(new FormData(e.target)));
+      const { cabana_check_in: cin, cabana_check_out: cout, ...rest } = Object.fromEntries(new FormData(e.target));
+      await PATCH('/api/family', { ...rest, cabana: { check_in: Number(cin), check_out: Number(cout) } });
       state.me = (await GET('/api/me')).me;
       toast('Saved');
       render();
@@ -1193,6 +1198,8 @@ const TAXI_STATUS = {
 const taxiPill = (s) => { const [cls, icon, label] = TAXI_STATUS[s]; return html`<span class="pill ${cls}"><span aria-hidden="true">${icon}</span>${label}</span>`; };
 const fmtDay = (iso) => new Date(`${iso.slice(0, 10)}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
 const fmtTime = (iso) => new Date(`${iso.slice(0, 10)}T${iso.slice(11, 16)}:00`).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+const clockName = (hhmm) => new Date(`2000-01-01T${hhmm}:00`).toLocaleTimeString(undefined, { hour: 'numeric', minute: hhmm.endsWith(':00') ? undefined : '2-digit' }).replace(/\s?([ap])\.?m\.?/i, (_, x) => `${x.toLowerCase()}m`);
+const hourName = (h) => clockName(`${String(h).padStart(2, '0')}:00`);
 const fmtDays = (a, b) => (a === b ? fmtDay(a) : `${fmtDay(a)} – ${fmtDay(b)}`);
 const addDays = (iso, n) => { const d = new Date(`${iso}T12:00:00`); d.setDate(d.getDate() + n); return isoOf(d); };
 const personColour = (id) => `who-${((id - 1) % 8) + 1}`;
@@ -1320,6 +1327,18 @@ async function drawCabana(box) {
   let month = (state.cabanaMonth ||= todayISO().slice(0, 7));
   const upcoming = bookings.filter((k) => k.end_date >= todayISO());
   const canCancel = (k) => parent || k.user_id === state.me.id || k.created_by === state.me.id;
+  const times = state.me.family.cabana || { check_in: 18, check_out: 8 };
+  const lateChoices = [];
+  for (let h = times.check_out + 1; h < times.check_in; h++) lateChoices.push(`${String(h).padStart(2, '0')}:00`);
+  const lateSelect = (id, selected) => html`<select id="${id}">${lateChoices.map((t) => html`<option value="${t}" ${raw(t === selected ? 'selected' : '')}>${clockName(t)}</option>`)}</select>`;
+  const stay = (k) => `${fmtDay(k.check_in_at)}, ${clockName(k.check_in_at.slice(11))} → ${fmtDay(k.check_out_at)}, ${clockName(k.check_out_at.slice(11))}`;
+  const lateLine = (k) => {
+    if (!k.late_status) return '';
+    const t = clockName(k.late_checkout);
+    if (k.late_status === 'pending') return html`<span class="meta late pending">⏳ Asked for a late checkout at ${t}, waiting for a parent</span>`;
+    if (k.late_status === 'approved') return html`<span class="meta late ok">😴 Late checkout at ${t}${k.late_note ? ` · “${k.late_note}”` : ''}</span>`;
+    return html`<span class="meta late no">✖ Late checkout at ${t} not approved${k.late_note ? ` · “${k.late_note}”` : ''}</span>`;
+  };
 
   const calendar = () => {
     const first = new Date(`${month}-01T12:00:00`);
@@ -1339,36 +1358,61 @@ async function drawCabana(box) {
         <h3>${first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</h3>
         <button type="button" class="btn small" data-month="1" aria-label="Next month">›</button></div>
       <div class="cal">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => html`<div class="cal-dow">${d}</div>`)}${cells}</div>
-      <p class="hint">Tap a free day to start a booking.</p>`;
+      <p class="hint">Each square is a night (check in ${hourName(times.check_in)}, out ${hourName(times.check_out)} next morning). Tap a free night to start a booking.</p>`;
   };
 
   box.innerHTML = html`
     <div class="grid grid-2">
       <section class="card"><div id="cal-box">${calendar()}</div></section>
       <section class="card"><h2>🏖️ Book the Cabana</h2>
-        <p class="small muted">First come, first served. Whole days, from the first day to the last day.</p>
+        <p class="small muted">First come, first served. Check in from ${hourName(times.check_in)}, check out by ${hourName(times.check_out)} the next morning, unless a late checkout is approved.</p>
         <form id="cab-form" novalidate>
           ${parent ? html`<div class="field"><label for="cab-who">Who for</label><select id="cab-who" name="user_id">
             ${people.map((m) => html`<option value="${m.id}" ${raw(m.id === state.me.id ? 'selected' : '')}>${m.name}${m.id === state.me.id ? ' (me)' : ''}</option>`)}</select></div>` : ''}
           <div class="inline-fields">
-            <div class="field"><label for="cab-from">First day</label><input id="cab-from" name="start_date" type="date" min="${todayISO()}" required></div>
-            <div class="field"><label for="cab-to">Last day</label><input id="cab-to" name="end_date" type="date" min="${todayISO()}" required></div>
+            <div class="field"><label for="cab-from">Check in <span class="muted">(${hourName(times.check_in)})</span></label><input id="cab-from" name="start_date" type="date" min="${todayISO()}" required></div>
+            <div class="field"><label for="cab-to">Check out <span class="muted">(${hourName(times.check_out)})</span></label><input id="cab-to" name="check_out_date" type="date" min="${addDays(todayISO(), 1)}" required></div>
           </div>
+          <p class="hint" id="cab-nights"></p>
+          <div class="field"><label class="row"><input type="checkbox" id="cab-late-on"> ${parent ? 'Late checkout' : 'Ask for a late checkout'}</label></div>
+          <div class="field hidden" id="cab-late-field"><label for="cab-late">Leave by</label>${lateSelect('cab-late', lateChoices[Math.min(2, lateChoices.length - 1)])}
+            ${parent ? '' : html`<div class="hint">A parent will say yes or no. Until then, check-out is ${hourName(times.check_out)}.</div>`}</div>
           <div class="field"><label for="cab-note">What for <span class="muted">(optional)</span></label><input id="cab-note" name="note" maxlength="300" placeholder="e.g. Sleepover with Mia"></div>
           <p class="error-text" id="cab-err"></p>
           <button class="btn primary">Book it</button>
         </form></section>
       <section class="card"><h2>Coming up</h2>
-        ${upcoming.length ? html`<ul class="list bookings">${upcoming.map((k) => html`<li class="booking">
+        ${upcoming.length ? html`<ul class="list bookings">${upcoming.map((k) => {
+          const mine = canCancel(k);
+          const askable = mine && k.check_out_at.slice(0, 10) >= todayISO();
+          return html`<li class="booking">
           <span class="emoji ${personColour(k.user_id)}" aria-hidden="true">🏖️</span>
-          <div class="main"><span class="title">${k.user_name}</span><span class="meta">${fmtDays(k.start_date, k.end_date)}${k.note ? ` · ${k.note}` : ''}</span></div>
-          <div class="side">${canCancel(k) ? html`<button class="btn small danger" data-cancel-cabana="${k.id}">Cancel</button>` : ''}</div></li>`)}</ul>`
+          <div class="main"><span class="title">${k.user_name} · ${k.nights} night${k.nights === 1 ? '' : 's'}</span>
+            <span class="meta">${stay(k)}</span>${k.note ? html`<span class="meta">${k.note}</span>` : ''}${lateLine(k)}</div>
+          <div class="side"></div>
+          ${mine ? html`<div class="row actions">
+            ${parent && k.late_status === 'pending' ? html`<button class="btn small primary" data-late-yes="${k.id}">✔ Allow late checkout</button><button class="btn small" data-late-no="${k.id}">✖ No</button>` : ''}
+            ${askable && k.late_status !== 'pending' ? html`<button class="btn small" data-late-ask="${k.id}">😴 ${k.late_status === 'approved' ? 'Change checkout' : parent ? 'Late checkout' : 'Ask for late checkout'}</button>` : ''}
+            ${askable && k.late_status === 'pending' && !parent ? html`<button class="btn small" data-late-ask="${k.id}">Change time</button><button class="btn small" data-late-withdraw="${k.id}">Withdraw request</button>` : ''}
+            <button class="btn small danger" data-cancel-cabana="${k.id}">Cancel</button>
+          </div>` : ''}</li>`;
+        })}</ul>`
           : html`<p class="muted">Nobody has booked the Cabana yet.</p>`}</section>
     </div>`.s;
 
   const from = $('#cab-from');
   const to = $('#cab-to');
-  from.addEventListener('change', () => { to.min = from.value; if (!to.value || to.value < from.value) to.value = from.value; });
+  const showNights = () => {
+    const n = from.value && to.value ? Math.round((Date.parse(to.value) - Date.parse(from.value)) / 864e5) : 0;
+    $('#cab-nights').textContent = n > 0 ? `${n} night${n === 1 ? '' : 's'}: ${fmtDay(from.value)}, ${hourName(times.check_in)} → ${fmtDay(to.value)}, ${hourName(times.check_out)}` : '';
+  };
+  from.addEventListener('change', () => {
+    to.min = addDays(from.value, 1);
+    if (!to.value || to.value <= from.value) to.value = addDays(from.value, 1);
+    showNights();
+  });
+  to.addEventListener('change', showNights);
+  $('#cab-late-on').addEventListener('change', (e) => $('#cab-late-field').classList.toggle('hidden', !e.target.checked));
   const calBox = $('#cal-box');
   calBox.addEventListener('click', (e) => {
     const nav = e.target.closest('[data-month]');
@@ -1381,9 +1425,13 @@ async function drawCabana(box) {
     }
     const day = e.target.closest('[data-day]');
     if (day) {
-      if (!from.value || (to.value && from.value !== to.value) || day.dataset.day < from.value) { from.value = day.dataset.day; to.value = day.dataset.day; }
-      else to.value = day.dataset.day;
-      to.min = from.value;
+      // First tap picks the first night; a later night extends the stay to include it.
+      const night = day.dataset.day;
+      const oneNight = from.value && to.value === addDays(from.value, 1);
+      if (from.value && oneNight && night > from.value) to.value = addDays(night, 1);
+      else { from.value = night; to.value = addDays(night, 1); }
+      to.min = addDays(from.value, 1);
+      showNights();
       $('#cab-note').focus({ preventScroll: true });
       $('#cab-form').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
@@ -1393,17 +1441,52 @@ async function drawCabana(box) {
     const f = Object.fromEntries(new FormData(e.target));
     await busy(e.submitter, async () => {
       try {
-        if (!f.start_date) throw new Error('Choose the first day');
-        await POST('/api/cabana', { ...f, end_date: f.end_date || f.start_date, user_id: f.user_id ? Number(f.user_id) : undefined });
-        toast('The Cabana is booked 🏖️');
+        if (!f.start_date) throw new Error('Choose the check-in day');
+        if (!f.check_out_date) throw new Error('Choose the check-out day');
+        const late = $('#cab-late-on').checked ? $('#cab-late').value : undefined;
+        await POST('/api/cabana', { ...f, late_checkout: late, user_id: f.user_id ? Number(f.user_id) : undefined });
+        toast(late && !parent ? 'Booked 🏖️ Late checkout asked for' : 'The Cabana is booked 🏖️');
         render();
       } catch (err) { $('#cab-err').textContent = err.message; }
     });
   });
+  const lateForm = (k) => {
+    const m = modal(html`${modalHead(parent ? 'Late checkout' : 'Ask for a late checkout')}
+      <p>${k.user_name}: ${stay(k)}</p>
+      <form id="late-form"><div class="field"><label for="late-time">Leave by</label>${lateSelect('late-time', k.late_checkout || lateChoices[Math.min(2, lateChoices.length - 1)])}
+        <div class="hint">${parent ? 'Approved straight away.' : 'A parent will get a notification and say yes or no.'}</div></div>
+        <div class="row"><button class="btn primary">${parent ? 'Save' : 'Send request'}</button><button type="button" class="btn" data-close>Back</button></div></form>`.s);
+    $('#late-form', m.root).addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      await busy(ev.submitter, async () => {
+        await POST(`/api/cabana/${k.id}/late-checkout`, { time: $('#late-time', m.root).value });
+        m.close(); toast(parent ? 'Late checkout set' : 'Late checkout requested'); render();
+      });
+    });
+  };
   box.addEventListener('click', async (e) => {
-    const btn = e.target.closest('[data-cancel-cabana]');
-    if (btn && await confirmBox('Cancel this Cabana booking?', { ok: 'Cancel booking', danger: true })) {
+    const btn = e.target.closest('[data-cancel-cabana], [data-late-ask], [data-late-withdraw], [data-late-yes], [data-late-no]');
+    if (!btn) return;
+    const find = (id) => bookings.find((k) => k.id === Number(id));
+    if (btn.dataset.cancelCabana && await confirmBox('Cancel this Cabana booking?', { ok: 'Cancel booking', danger: true })) {
       await busy(btn, async () => { await POST(`/api/cabana/${btn.dataset.cancelCabana}/cancel`); toast('Booking cancelled'); render(); });
+    }
+    if (btn.dataset.lateAsk) lateForm(find(btn.dataset.lateAsk));
+    if (btn.dataset.lateWithdraw) await busy(btn, async () => { await POST(`/api/cabana/${btn.dataset.lateWithdraw}/late-checkout`, { time: null }); render(); });
+    if (btn.dataset.lateYes) await busy(btn, async () => { await POST(`/api/cabana/${btn.dataset.lateYes}/late-checkout/decision`, { decision: 'approve' }); toast('Late checkout allowed'); render(); });
+    if (btn.dataset.lateNo) {
+      const k = find(btn.dataset.lateNo);
+      const m = modal(html`${modalHead('No late checkout?')}
+        <form id="late-no-form"><div class="field"><label for="late-no-note">Message to ${k.user_name} <span class="muted">(optional)</span></label>
+          <input id="late-no-note" maxlength="200" placeholder="e.g. Cleaners are coming"></div>
+          <div class="row"><button class="btn danger solid">Say no</button><button type="button" class="btn" data-close>Back</button></div></form>`.s);
+      $('#late-no-form', m.root).addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        await busy(ev.submitter, async () => {
+          await POST(`/api/cabana/${k.id}/late-checkout/decision`, { decision: 'decline', note: $('#late-no-note', m.root).value });
+          m.close(); render();
+        });
+      });
     }
   });
 }
