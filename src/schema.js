@@ -1,7 +1,7 @@
 // Database schema. The same SQL runs on Cloudflare D1 and, for local use and tests, on Node's built-in SQLite.
 // Each statement is applied with CREATE ... IF NOT EXISTS, so this is safe to run on every cold start.
 
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS families (
@@ -16,6 +16,9 @@ CREATE TABLE IF NOT EXISTS families (
   shopping_approver_id INTEGER,
   cabana_check_in    INTEGER NOT NULL DEFAULT 18,
   cabana_check_out   INTEGER NOT NULL DEFAULT 8,
+  shop_order_by      TEXT,
+  shop_delivery      TEXT,
+  shop_settled       TEXT,
   created_at         TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS users (
@@ -158,6 +161,8 @@ CREATE TABLE IF NOT EXISTS shopping_items (
   decided_at    TEXT,
   bought_by     INTEGER REFERENCES users(id),
   bought_at     TEXT,
+  included_on   TEXT,
+  delivered_on  TEXT,
   created_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS app_settings (
@@ -188,6 +193,11 @@ const ADDED_COLUMNS = [
   'ALTER TABLE cabana_bookings ADD COLUMN late_decided_by INTEGER REFERENCES users(id)',
   'ALTER TABLE taxi_bookings ADD COLUMN asap INTEGER NOT NULL DEFAULT 0',
   'ALTER TABLE users ADD COLUMN calendar_token TEXT',
+  'ALTER TABLE families ADD COLUMN shop_order_by TEXT',
+  'ALTER TABLE families ADD COLUMN shop_delivery TEXT',
+  'ALTER TABLE families ADD COLUMN shop_settled TEXT',
+  'ALTER TABLE shopping_items ADD COLUMN included_on TEXT',
+  'ALTER TABLE shopping_items ADD COLUMN delivered_on TEXT',
 ];
 
 export const STATEMENTS = SCHEMA.split(';').map((s) => s.trim()).filter(Boolean);

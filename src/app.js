@@ -140,7 +140,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     c.set('token', token);
     c.set('user', token ? await one(`
       SELECT u.id, u.family_id, u.role, u.name, u.username, u.last_currency,
-             f.name AS family_name, f.currency, f.time_zone, f.shopping_approver_id, f.cabana_check_in, f.cabana_check_out
+             f.name AS family_name, f.currency, f.time_zone, f.shopping_approver_id, f.cabana_check_in, f.cabana_check_out, f.shop_order_by, f.shop_delivery, f.shop_settled
       FROM sessions s JOIN users u ON u.id = s.user_id JOIN families f ON f.id = u.family_id
       WHERE s.token = ? AND s.expires_at > ? AND u.active = 1`, token, new Date(now()).toISOString()) : null);
     await next();
@@ -166,18 +166,21 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     const expires = new Date(now() + SESSION_DAYS * 864e5);
     await run('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)', token, userId, expires.toISOString());
     setCookie(c, COOKIE, token, {
-      httpOnly: true, sameSite: 'Lax', secure: new URL(c.req.url).protocol === 'https:', expires, path: '/',
+      httpOnly: true, sameSite: 'Lax', secure: new URL(c.req.url).protocol === 'https:', maxAge: SESSION_DAYS * 86400, path: '/',
     });
     return token;
   }
   const sessionUser = (token) => one(`
-    SELECT u.id, u.family_id, u.role, u.name, u.username, u.last_currency, f.name AS family_name, f.currency, f.time_zone, f.shopping_approver_id, f.cabana_check_in, f.cabana_check_out
+    SELECT u.id, u.family_id, u.role, u.name, u.username, u.last_currency, f.name AS family_name, f.currency, f.time_zone, f.shopping_approver_id, f.cabana_check_in, f.cabana_check_out, f.shop_order_by, f.shop_delivery, f.shop_settled
     FROM sessions s JOIN users u ON u.id = s.user_id JOIN families f ON f.id = u.family_id WHERE s.token = ?`, token);
 
   async function publicMe(u) {
     const shopper = await shoppingApprover(u);
     return {
-      shopping: { approver_id: shopper?.id ?? null, approver_name: shopper?.name ?? null, can_decide: canDecideShopping(u, shopper) },
+      shopping: {
+        approver_id: shopper?.id ?? null, approver_name: shopper?.name ?? null, can_decide: canDecideShopping(u, shopper),
+        order_by: u.shop_order_by ?? null, delivery: u.shop_delivery ?? null, delivered: !!u.shop_delivery && u.shop_settled === u.shop_delivery,
+      },
       id: u.id, role: u.role, name: u.name, username: u.username,
       family: { name: u.family_name, currency: u.currency, time_zone: u.time_zone, cabana: cabanaTimes(u) },
       // New claims default to the currency this person used last.
@@ -1011,7 +1014,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
   app.get('/api/calendar/:file', async (c) => {
     await ready();
     const token = c.req.param('file').replace(/\.ics$/, '');
-    const u = token.length >= 20 ? await one(`SELECT u.id, u.role, u.name, u.family_id, f.name AS family_name, f.time_zone, f.cabana_check_in, f.cabana_check_out
+    const u = token.length >= 20 ? await one(`SELECT u.id, u.role, u.name, u.family_id, f.name AS family_name, f.time_zone, f.cabana_check_in, f.cabana_check_out, f.shop_order_by, f.shop_delivery, f.shop_settled
       FROM users u JOIN families f ON f.id = u.family_id WHERE u.calendar_token = ? AND u.active = 1`, token) : null;
     if (!u) throw new HttpError(404, 'Not found');
     const since = new Date(now() - 60 * 864e5).toISOString().slice(0, 10);
@@ -1107,8 +1110,10 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
   // ---------- Mum's Shopping List ----------
   const shopSelect = `SELECT s.*, a.name AS added_by_name, d.name AS decided_by_name, b.name AS bought_by_name
     FROM shopping_items s JOIN users a ON a.id = s.added_by LEFT JOIN users d ON d.id = s.decided_by LEFT JOIN users b ON b.id = s.bought_by`;
+  // Delivered items keep status 'included' in the table and are marked by delivered_on.
   const shapeShop = (s) => ({
-    id: s.id, item: s.item, quantity: s.quantity, note: s.note, status: s.status,
+    id: s.id, item: s.item, quantity: s.quantity, note: s.note, status: s.delivered_on ? 'delivered' : s.status,
+    included_on: s.included_on, delivered_on: s.delivered_on,
     added_by: s.added_by, added_by_name: s.added_by_name, decided_by_name: s.decided_by_name, decision_note: s.decision_note,
     bought_by_name: s.bought_by_name, created_at: s.created_at, decided_at: s.decided_at, bought_at: s.bought_at,
   });
@@ -1120,12 +1125,28 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
   const itemText = (s) => `${s.item}${s.quantity ? ` (${s.quantity})` : ''}`;
   const shopNotify = (c, ids, payload) => later(c, () => notifier.sendToUsers(ids, { url: '/#/shopping', ...payload }, 'shopping'));
 
+  /**
+   * Once the delivery day has gone by, everything that was on the list by the order-by day
+   * moves to "Delivered". Items added later stay on the list for the next order.
+   */
+  async function settleShopping(me) {
+    const f = await one('SELECT shop_order_by, shop_delivery, shop_settled FROM families WHERE id = ?', me.family_id);
+    if (!f.shop_delivery || f.shop_delivery >= today(me) || f.shop_settled === f.shop_delivery) return;
+    const cutoff = f.shop_order_by || f.shop_delivery;
+    await db.batch([
+      db.prepare(`UPDATE shopping_items SET delivered_on = ? WHERE family_id = ? AND status = 'included' AND delivered_on IS NULL
+        AND COALESCE(included_on, date(decided_at), date(created_at)) <= ?`).bind(f.shop_delivery, me.family_id, cutoff),
+      db.prepare('UPDATE families SET shop_settled = ? WHERE id = ?').bind(f.shop_delivery, me.family_id),
+    ]);
+  }
+
   app.get('/api/shopping', requireUser, async (c) => {
     const me = c.get('user');
-    // One shared list. Declined and bought items stay visible for two weeks.
-    const rows = await all(`${shopSelect} WHERE s.family_id = ? AND (s.status IN ('pending','included')
-        OR COALESCE(s.bought_at, s.decided_at) >= datetime('now', '-14 days'))
-      ORDER BY CASE s.status WHEN 'pending' THEN 0 WHEN 'included' THEN 1 WHEN 'bought' THEN 2 ELSE 3 END, s.created_at DESC LIMIT 300`, me.family_id);
+    await settleShopping(me);
+    // One shared list. Declined, bought and delivered items stay visible for two weeks.
+    const rows = await all(`${shopSelect} WHERE s.family_id = ? AND ((s.status IN ('pending','included') AND s.delivered_on IS NULL)
+        OR COALESCE(s.delivered_on, s.bought_at, s.decided_at) >= date(?, '-14 days'))
+      ORDER BY CASE s.status WHEN 'pending' THEN 0 WHEN 'included' THEN 1 WHEN 'bought' THEN 2 ELSE 3 END, s.created_at DESC LIMIT 300`, me.family_id, today(me));
     return c.json(rows.map(shapeShop));
   });
 
@@ -1137,11 +1158,13 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     const note = str(b.note, 'Note', { max: 200, required: false });
     const approver = await shoppingApprover(me);
     const decider = canDecideShopping(me, approver);
-    const dup = await one(`SELECT id, status FROM shopping_items WHERE family_id = ? AND status IN ('pending','included') AND item = ? COLLATE NOCASE`, me.family_id, item);
+    await settleShopping(me);
+    const dup = await one(`SELECT id, status FROM shopping_items WHERE family_id = ? AND status IN ('pending','included') AND delivered_on IS NULL
+      AND item = ? COLLATE NOCASE`, me.family_id, item);
     if (dup) throw new HttpError(409, dup.status === 'pending' ? `${item} is already on the list, waiting to be confirmed` : `${item} is already on the list`);
-    const r = await run(`INSERT INTO shopping_items (family_id, added_by, item, quantity, note, status, decided_by, decided_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ${decider ? "datetime('now')" : 'NULL'})`,
-    me.family_id, me.id, item, quantity, note, decider ? 'included' : 'pending', decider ? me.id : null);
+    const r = await run(`INSERT INTO shopping_items (family_id, added_by, item, quantity, note, status, decided_by, decided_at, included_on)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ${decider ? "datetime('now')" : 'NULL'}, ?)`,
+    me.family_id, me.id, item, quantity, note, decider ? 'included' : 'pending', decider ? me.id : null, decider ? today(me) : null);
     const s = await loadShop(me, r.meta.last_row_id);
     if (!decider) {
       const to = approver ? [approver.id] : await notifier.parentsOf(me.family_id);
@@ -1158,9 +1181,11 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     const b = await body(c);
     if (!['include', 'decline'].includes(b.decision)) throw bad('Decision must be include or decline');
     if (!['pending', 'included', 'declined'].includes(s.status)) throw bad('This item has already been bought');
+    if (s.delivered_on) throw bad('This item has already been delivered');
     const note = str(b.note, 'Note', { max: 200, required: false });
     const status = b.decision === 'include' ? 'included' : 'declined';
-    await run(`UPDATE shopping_items SET status = ?, decided_by = ?, decision_note = ?, decided_at = datetime('now') WHERE id = ?`, status, me.id, note, s.id);
+    await run(`UPDATE shopping_items SET status = ?, decided_by = ?, decision_note = ?, decided_at = datetime('now'), included_on = ? WHERE id = ?`,
+      status, me.id, note, status === 'included' ? (s.status === 'included' ? s.included_on : today(me)) : null, s.id);
     if (s.added_by !== me.id && s.status !== status) {
       shopNotify(c, [s.added_by], {
         title: status === 'included' ? `🛒 ${me.name} added ${s.item} to the shop` : `🛒 Not this time: ${s.item}`,
@@ -1175,7 +1200,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     const s = await loadShop(me, c.req.param('id'));
     const b = await body(c);
     const bought = b.bought !== false;
-    if (bought && s.status !== 'included') throw bad('Only items on the list can be ticked off');
+    if (bought && (s.status !== 'included' || s.delivered_on)) throw bad('Only items on the list can be ticked off');
     if (!bought && s.status !== 'bought') throw bad('This item is not ticked off');
     await run(`UPDATE shopping_items SET status = ?, bought_by = ?, bought_at = ${bought ? "datetime('now')" : 'NULL'} WHERE id = ?`,
       bought ? 'bought' : 'included', bought ? me.id : null, s.id);
@@ -1195,6 +1220,34 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     const me = c.get('user');
     const r = await run("DELETE FROM shopping_items WHERE family_id = ? AND status = 'bought'", me.family_id);
     return c.json({ removed: r.meta.changes });
+  });
+  app.post('/api/shopping/clear-delivered', requireParent, async (c) => {
+    const me = c.get('user');
+    const r = await run('DELETE FROM shopping_items WHERE family_id = ? AND delivered_on IS NOT NULL', me.family_id);
+    return c.json({ removed: r.meta.changes });
+  });
+
+  // The order-by and delivery dates for the next shop, set by whoever runs the list.
+  app.put('/api/shopping/schedule', requireUser, async (c) => {
+    const me = c.get('user');
+    const approver = await shoppingApprover(me);
+    if (!canDecideShopping(me, approver)) throw new HttpError(403, `Only ${approver?.name || 'a parent'} can set the shopping dates`);
+    await settleShopping(me);
+    const b = await body(c);
+    const orderBy = b.order_by ? isoDate(b.order_by, 'Order by') : null;
+    const delivery = b.delivery ? isoDate(b.delivery, 'Delivery') : null;
+    if (orderBy && !delivery) throw bad('Add the delivery date too');
+    if (delivery && delivery < today(me)) throw bad('The delivery date has already passed');
+    if (orderBy && delivery && orderBy > delivery) throw bad('The order-by date must be on or before the delivery date');
+    await run('UPDATE families SET shop_order_by = ?, shop_delivery = ? WHERE id = ?', orderBy, delivery, me.family_id);
+    if (delivery && (delivery !== me.shop_delivery || orderBy !== me.shop_order_by)) {
+      const everyone = (await all('SELECT id FROM users WHERE family_id = ? AND active = 1 AND id != ?', me.family_id, me.id)).map((u) => u.id);
+      shopNotify(c, everyone, {
+        title: `🛒 Next shop: delivery ${dayName(delivery)}`,
+        body: orderBy ? `Add anything you need by ${dayName(orderBy)}.` : 'Add anything you need before then.', tag: 'shopping-dates',
+      });
+    }
+    return c.json({ order_by: orderBy, delivery });
   });
 
   // ---------- analytics ----------

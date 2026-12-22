@@ -59,6 +59,8 @@ The **🛒 Shop** button opens one shared shopping list for the whole family.
 
 - Anyone (kids and parents) can add an item, with an optional quantity and note. Items already on the list can't be added twice.
 - **Mel decides** what goes on. Items from everyone else wait under "Waiting for Mel", and Mel gets a notification. Mel taps **Add to list** or **Not this time** (with an optional message), and whoever added the item is told. Mel can change her mind about a declined item. Items Mel adds herself go straight on.
+- **🗓️ Next shop dates.** Mel sets an **order-by** date and a **delivery** date at the top of the list, and everyone gets a notification ("Next shop: delivery Sat 26 Dec · Add anything you need by Thu 24 Dec"). After the order-by date the page says the order has been placed, and items put on the list from then on are tagged **Next order**.
+- **📦 Delivered.** Once the delivery date has passed, everything that was on the list by the order-by date moves into a **Delivered** section, and Mel is asked for the next shop's dates. Items added after the order-by date stay on the list for the next order. Delivered items can be added again, drop off after two weeks, and parents can **Clear delivered** sooner.
 - Parents tick items off while shopping, then **Clear ticked items**. Declined and ticked items drop off the list after two weeks.
 - Kids can remove their own items while they're still waiting; parents can remove anything on the list.
 - **Who decides** is set on the Family page ("Shopping list run by"). Left on Automatic, it's the parent called Mel (or Mum); if there's no such parent, any parent can decide.

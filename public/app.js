@@ -1554,18 +1554,24 @@ async function viewShopping() {
   const { approver_name: boss, can_decide: decider } = state.me.shopping;
   const parent = state.me.role === 'parent';
   const who = boss || 'a parent';
-  const groups = { pending: [], included: [], bought: [], declined: [] };
+  const groups = { pending: [], included: [], bought: [], declined: [], delivered: [] };
   for (const i of items) groups[i.status].push(i);
+  const plan = state.me.shopping;
+  const today = todayISO();
+  const orderClosed = plan.delivery && !plan.delivered && plan.order_by && today > plan.order_by;
+  // After the order-by day, items newly put on the list wait for the next order.
+  const nextOrder = (i) => orderClosed && i.status === 'included' && i.included_on && i.included_on > plan.order_by;
+  const deliveredOn = [...new Set(groups.delivered.map((i) => i.delivered_on))].sort().reverse();
   const qty = (i) => (i.quantity ? html` <span class="qty">× ${i.quantity}</span>` : '');
   const by = (i) => (i.added_by === state.me.id ? 'you' : i.added_by_name);
   const row = (i) => {
     // Waiting items are answered with "Not this time", so the bin is only for the person who added them.
-    const canRemove = i.status === 'pending' ? i.added_by === state.me.id && !decider : parent;
+    const canRemove = i.status === 'pending' ? i.added_by === state.me.id && !decider : parent && i.status !== 'delivered';
     const tick = parent && (i.status === 'included' || i.status === 'bought');
     return html`<li class="shop-item ${i.status}">
       ${tick ? html`<label class="tick"><input type="checkbox" data-bought="${i.id}" ${raw(i.status === 'bought' ? 'checked' : '')} aria-label="Got ${i.item}"></label>`
-        : html`<span class="tick-space" aria-hidden="true">${{ pending: '⏳', included: '🛒', bought: '✔', declined: '✖' }[i.status]}</span>`}
-      <div class="main"><span class="title">${i.item}${qty(i)}</span>
+        : html`<span class="tick-space" aria-hidden="true">${{ pending: '⏳', included: '🛒', bought: '✔', declined: '✖', delivered: '📦' }[i.status]}</span>`}
+      <div class="main"><span class="title">${i.item}${qty(i)}${nextOrder(i) ? html` <span class="pill pending">Next order</span>` : ''}</span>
         <span class="meta">Added by ${by(i)}${i.note ? ` · ${i.note}` : ''}${i.status === 'bought' && i.bought_by_name ? ` · got by ${i.bought_by_name}` : ''}</span>
         ${i.decision_note ? html`<span class="meta">💬 ${i.decided_by_name}: “${i.decision_note}”</span>` : ''}</div>
       <div class="row actions">
@@ -1574,9 +1580,31 @@ async function viewShopping() {
         ${canRemove ? html`<button class="btn small danger" data-remove="${i.id}" aria-label="Remove ${i.item}">🗑</button>` : ''}
       </div></li>`;
   };
+  function shopPlan() {
+    const form = (open) => (decider ? html`<form id="plan-form" class="plan-form ${open ? '' : 'hidden'}" novalidate>
+        <div class="inline-fields">
+          <div class="field"><label for="pl-order">🗓️ Order by</label><input id="pl-order" name="order_by" type="date" min="${today}" value="${plan.delivered ? '' : plan.order_by || ''}"></div>
+          <div class="field"><label for="pl-deliv">🚚 Delivery</label><input id="pl-deliv" name="delivery" type="date" min="${today}" value="${plan.delivered ? '' : plan.delivery || ''}" required></div>
+        </div>
+        <p class="error-text" id="pl-err"></p>
+        <div class="row"><button class="btn primary">Save dates</button>${plan.delivery && !plan.delivered ? html`<button type="button" class="btn" data-plan-clear>Clear dates</button>` : ''}</div>
+      </form>` : '');
+    if (!plan.delivery) {
+      return html`<h2>🗓️ Next shop</h2><p class="muted">${decider ? 'Set the order-by and delivery dates so everyone knows when to add things.' : `${who} hasn’t set the next shop yet.`}</p>${form(true)}`;
+    }
+    if (plan.delivered) {
+      return html`<h2>📦 Delivered ${fmtDay(plan.delivery)}</h2><p class="muted">${decider ? 'Set the dates for the next shop.' : `${who} will set the dates for the next shop.`}</p>${form(true)}`;
+    }
+    const dates = html`<div class="plan-dates">${plan.order_by ? html`<div><span class="muted">🗓️ Order by</span><b>${fmtDay(plan.order_by)}</b></div>` : ''}<div><span class="muted">🚚 Delivery</span><b>${fmtDay(plan.delivery)}</b></div></div>`;
+    const status = orderClosed ? 'Order placed. Anything added now goes in the next order.'
+      : plan.order_by ? (plan.order_by === today ? 'Last day to add things for this order!' : `Add what you need by ${fmtDay(plan.order_by)}.`) : 'Add what you need before delivery.';
+    return html`<div class="row between"><h2>🗓️ Next shop</h2>${decider ? html`<button type="button" class="btn small" data-plan-edit>Change dates</button>` : ''}</div>
+      ${dates}<p class="small ${orderClosed ? 'muted' : ''}">${status}</p>${form(false)}`;
+  }
   const section = (title, list, extra = '') => (list.length ? html`<section class="card"><div class="row between"><h2>${title}</h2>${raw(extra)}</div><ul class="list shop-list">${list.map(row)}</ul></section>` : '');
   main.innerHTML = html`
     <div class="page-head"><h1>🛒 Mum's Shopping List</h1></div>
+    <section class="card shop-plan">${shopPlan()}</section>
     <section class="card">
       <form id="shop-form" class="shop-add" novalidate>
         <div class="field grow"><label for="sh-item">What do you need?</label><input id="sh-item" name="item" maxlength="80" placeholder="e.g. Cereal" required autocomplete="off"></div>
@@ -1590,8 +1618,25 @@ async function viewShopping() {
     ${section(decider ? `⏳ Waiting for you (${groups.pending.length})` : `⏳ Waiting for ${who}`, groups.pending)}
     ${groups.included.length ? section(`🛒 On the list (${groups.included.length})`, groups.included) : html`<section class="card empty"><div class="big">🛒</div><p>Nothing on the list yet.</p></section>`}
     ${section('✔ Got it', groups.bought, parent ? html`<button class="btn small" data-clear>Clear ticked items</button>`.s : '')}
+    ${deliveredOn.map((d, n) => section(`📦 Delivered ${fmtDay(d)}`, groups.delivered.filter((i) => i.delivered_on === d),
+    parent && n === 0 ? html`<button class="btn small" data-clear-delivered>Clear delivered</button>`.s : ''))}
     ${groups.declined.length ? html`<details class="card shop-declined"><summary><h2>✖ Not this time (${groups.declined.length})</h2></summary><ul class="list shop-list">${groups.declined.map(row)}</ul></details>` : ''}`.s;
 
+  $('[data-plan-edit]', main)?.addEventListener('click', (e) => { $('#plan-form').classList.toggle('hidden'); e.target.remove(); });
+  $('#plan-form', main)?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.target));
+    await busy(e.submitter, async () => {
+      try {
+        if (!f.delivery) throw new Error('Choose the delivery date');
+        await api('PUT', '/api/shopping/schedule', f);
+        toast('Shop dates saved. Everyone’s been told 🛒'); render();
+      } catch (err) { $('#pl-err').textContent = err.message; }
+    });
+  });
+  $('[data-plan-clear]', main)?.addEventListener('click', async (e) => {
+    await busy(e.target, async () => { await api('PUT', '/api/shopping/schedule', {}); render(); });
+  });
   $('#shop-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = Object.fromEntries(new FormData(e.target));
@@ -1610,7 +1655,7 @@ async function viewShopping() {
     if (box) await busy(box, async () => { await POST(`/api/shopping/${box.dataset.bought}/bought`, { bought: box.checked }); render(); });
   });
   main.addEventListener('click', async (e) => {
-    const btn = e.target.closest('[data-include], [data-decline], [data-remove], [data-clear]');
+    const btn = e.target.closest('[data-include], [data-decline], [data-remove], [data-clear], [data-clear-delivered]');
     if (!btn) return;
     if (btn.dataset.include) await busy(btn, async () => { await POST(`/api/shopping/${btn.dataset.include}/decision`, { decision: 'include' }); render(); });
     if (btn.dataset.decline) {
@@ -1630,7 +1675,10 @@ async function viewShopping() {
     if (btn.dataset.remove && await confirmBox('Remove this from the shopping list?', { ok: 'Remove', danger: true })) {
       await busy(btn, async () => { await api('DELETE', `/api/shopping/${btn.dataset.remove}`); render(); });
     }
-    if (btn.dataset.clear) await busy(btn, async () => { const r = await POST('/api/shopping/clear-bought'); toast(`Cleared ${r.removed} item${r.removed === 1 ? '' : 's'}`); render(); });
+    if (btn.hasAttribute('data-clear-delivered') && await confirmBox('Clear all delivered items from the list?', { ok: 'Clear delivered' })) {
+      await busy(btn, async () => { const r = await POST('/api/shopping/clear-delivered'); toast(`Cleared ${r.removed} item${r.removed === 1 ? '' : 's'}`); render(); });
+    }
+    if (btn.dataset.clear !== undefined && btn.hasAttribute('data-clear')) await busy(btn, async () => { const r = await POST('/api/shopping/clear-bought'); toast(`Cleared ${r.removed} item${r.removed === 1 ? '' : 's'}`); render(); });
   });
 }
 

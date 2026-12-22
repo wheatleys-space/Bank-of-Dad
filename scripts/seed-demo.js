@@ -110,6 +110,7 @@ if (!remote) {
   await shop('cleo', 'Shampoo', { note: 'The green one' });
   await call('mel', 'POST', `/api/shopping/${cereal.id}/decision`, { decision: 'include' });
   await call('mel', 'POST', `/api/shopping/${lollies.id}/decision`, { decision: 'decline', note: 'Maybe on the weekend' });
+  await call('mel', 'PUT', '/api/shopping/schedule', { order_by: day(2), delivery: day(4) });
 
   local?.db.close();
   console.log(`Demo data written to ${remote || dataDir}`);

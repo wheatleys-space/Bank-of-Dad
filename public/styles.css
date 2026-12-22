@@ -424,3 +424,11 @@ body:has(#chrome:empty) { padding-bottom: 0; }
 .field .label { display: block; font-weight: 600; margin-bottom: .35rem; }
 .field .segmented { margin-bottom: 0; }
 @media print { .bottom-nav { display: none !important; } body { padding-bottom: 0; } }
+
+.shop-plan h2 { margin-bottom: .5rem; }
+.plan-dates { display: flex; flex-wrap: wrap; gap: .6rem 1.5rem; margin: .2rem 0 .5rem; }
+.plan-dates div { display: grid; gap: .1rem; }
+.plan-dates b { font-size: 1.1rem; }
+.plan-form { margin-top: .6rem; }
+.shop-item.delivered .title { color: var(--ink-2); }
+.shop-item .pill { font-size: .7rem; vertical-align: middle; margin-left: .3rem; }
