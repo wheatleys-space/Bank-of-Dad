@@ -118,7 +118,9 @@
     const m = err?.message || String(err);
     if (/bod_cabana_no_double|duplicate key/i.test(m)) return "Sorry, the cabana is already booked then.";
     if (/row-level security/i.test(m)) return "You're not allowed to do that.";
-    if (/Invalid login/i.test(m)) return "That email or password didn't work.";
+    if (/Invalid login/i.test(m)) return "That email or password didn't work. If you're new, a parent needs to create your login first.";
+    if (/Email not confirmed/i.test(m)) return "This login hasn't been confirmed yet. In Supabase, open the user and confirm their email.";
+    if (/Signups not allowed/i.test(m)) return "New accounts are switched off. Ask a parent to create your login.";
     return m;
   }
   async function run(fn, okMsg) {
@@ -162,6 +164,7 @@
           <label>Email</label><input name="email" type="email" autocomplete="email" required>
           <label>Password</label><input name="password" type="password" autocomplete="${mode === "in" ? "current-password" : "new-password"}" minlength="6" required>
           <button class="primary" type="submit">${mode === "in" ? "Sign in" : "Create account"}</button>
+          <p id="err" class="small" style="color:var(--no);margin:10px 0 0"></p>
         </form>
         ${mode === "up" ? `<p class="muted small">Use the email a parent added for you in the app.</p>` : ""}
       </div></main>`;
@@ -169,18 +172,25 @@
     $app.querySelector("#f").onsubmit = async e => {
       e.preventDefault();
       const fd = new FormData(e.target), email = fd.get("email").trim().toLowerCase(), password = fd.get("password");
-      const btn = e.target.querySelector("button"); btn.disabled = true;
+      const btn = e.target.querySelector("button"), err = e.target.querySelector("#err"), label = btn.textContent;
+      btn.disabled = true; btn.textContent = mode === "in" ? "Signing in…" : "Creating account…"; err.textContent = "";
+      const fail = ex => { err.textContent = friendly(ex); btn.disabled = false; btn.textContent = label; };
+      const timer = setTimeout(() => fail(new Error("This is taking too long. Check your connection and try again.")), 15000);
       try {
         if (mode === "in") {
-          await run(() => sb.auth.signInWithPassword({ email, password }));
+          const { error } = await sb.auth.signInWithPassword({ email, password });
+          clearTimeout(timer);
+          if (error) return fail(error);
         } else {
-          const r = await run(() => sb.auth.signUp({ email, password, options: { emailRedirectTo: location.origin + location.pathname } }));
+          const r = await sb.auth.signUp({ email, password, options: { emailRedirectTo: location.origin + location.pathname } });
+          clearTimeout(timer);
+          if (r.error) return fail(r.error);
           if (!r.data.session) {
             $app.querySelector(".card").innerHTML = `<h2>Check your email</h2><p class="muted">We've sent a link to <b>${esc(email)}</b>. Tap it to confirm, then come back here and sign in.</p><button class="primary" id="back">Back to sign in</button>`;
             $app.querySelector("#back").onclick = () => renderLogin("in");
           }
         }
-      } catch { btn.disabled = false; }
+      } catch (ex) { clearTimeout(timer); fail(ex); }
     };
   }
 
