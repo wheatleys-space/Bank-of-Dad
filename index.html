@@ -129,6 +129,20 @@
   }
 
   // ---------- start ----------
+  function showProblem(msg) {
+    $app.innerHTML = `<main class="center"><div class="logo">🛠️</div><div class="card"><h2>Something went wrong</h2>
+      <p class="muted">${esc(msg)}</p><button class="primary" id="retry">Try again</button>
+      <button class="ghost" id="reset" style="width:100%;margin-top:6px">Sign out and start again</button></div></main>`;
+    $app.querySelector("#retry").onclick = () => location.reload();
+    $app.querySelector("#reset").onclick = () => {
+      try { Object.keys(localStorage).filter(k => k.startsWith("sb-")).forEach(k => localStorage.removeItem(k)); } catch {}
+      location.reload();
+    };
+  }
+  window.addEventListener("error", e => showProblem(e.message || "Unknown error"));
+  window.addEventListener("unhandledrejection", e => showProblem(e.reason?.message || String(e.reason)));
+  $app.innerHTML = `<main class="center"><div class="logo">🏦</div><p class="muted" style="text-align:center">Loading…</p></main>`;
+  if (!window.supabase) return showProblem("The app couldn't load. Check your internet connection and try again.");
   if (!cfg.supabaseUrl || !cfg.supabaseKey) {
     $app.innerHTML = `<main class="center"><div class="logo">🏦</div><div class="card"><h2>Almost ready</h2>
       <p class="muted">Bank of Dad isn't connected to its database yet. Add the Supabase details to <b>config.js</b>.</p></div></main>`;
@@ -144,11 +158,16 @@
 
   async function boot() {
     if (!state.session) return renderLogin();
+    const slow = setTimeout(() => showProblem("This is taking too long to load."), 15000);
+    try { await bootInner(); } catch (e) { showProblem(e?.message || String(e)); } finally { clearTimeout(slow); }
+  }
+  async function bootInner() {
     const { data: role, error } = await sb.rpc("bod_claim_first_parent", { p_name: (state.session.user.email || "").split("@")[0] });
     if (error) { $app.innerHTML = `<main class="center"><div class="card"><h2>Something's not set up</h2><p class="muted">${esc(error.message)}</p></div></main>`; return; }
     if (!role) return renderNotMember();
     await loadMembers();
     state.me = state.members.find(m => m.email === state.session.user.email.toLowerCase());
+    if (!state.me) return renderNotMember();
     await loadAll();
     render();
   }
@@ -159,16 +178,14 @@
       <div class="logo">🏦</div>
       <h1 style="text-align:center;margin:6px 0 18px">Bank of Dad</h1>
       <div class="card">
-        <div class="seg"><button data-m="in" class="${mode === "in" ? "on" : ""}">Sign in</button><button data-m="up" class="${mode === "up" ? "on" : ""}">Create account</button></div>
         <form id="f">
           <label>Email</label><input name="email" type="email" autocomplete="email" required>
           <label>Password</label><input name="password" type="password" autocomplete="${mode === "in" ? "current-password" : "new-password"}" minlength="6" required>
           <button class="primary" type="submit">${mode === "in" ? "Sign in" : "Create account"}</button>
           <p id="err" class="small" style="color:var(--no);margin:10px 0 0"></p>
         </form>
-        ${mode === "up" ? `<p class="muted small">Use the email a parent added for you in the app.</p>` : ""}
+        <p class="muted small">New here? Ask Mum or Dad to set up your login.</p>
       </div></main>`;
-    $app.querySelectorAll(".seg button").forEach(b => b.onclick = () => renderLogin(b.dataset.m));
     $app.querySelector("#f").onsubmit = async e => {
       e.preventDefault();
       const fd = new FormData(e.target), email = fd.get("email").trim().toLowerCase(), password = fd.get("password");
