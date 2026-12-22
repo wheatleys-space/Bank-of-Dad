@@ -1,7 +1,6 @@
-'use strict';
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const { parseReceipt } = require('../src/receipt');
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { parseReceipt } from '../public/receipt-parse.js';
 
 const today = new Date('2026-12-21T12:00:00Z');
 

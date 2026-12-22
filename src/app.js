@@ -1,25 +1,38 @@
-'use strict';
-const express = require('express');
-const crypto = require('node:crypto');
-const fs = require('node:fs');
-const path = require('node:path');
-const { openDb, tx } = require('./db');
-const auth = require('./auth');
-const { createNotifier, PREF_KEYS } = require('./notify');
-const receipt = require('./receipt');
-const { createFx, CURRENCIES, DEFAULT_CURRENCY, FxError } = require('./fx');
+// Bank of Dad API. Runs on Cloudflare Workers (D1 database, KV for receipt photos) and, for local use
+// and tests, on Node with an SQLite file. Everything platform-specific is passed in: see worker.js and server.js.
+import { Hono } from 'hono';
+import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
+import { bodyLimit } from 'hono/body-limit';
+import { Buffer } from 'node:buffer';
+import { ensureSchema } from './schema.js';
+import { hashCredential, verifyKey, saltOf, decoySalt, randomToken, isKey } from './passwords.js';
+import { createNotifier, PREF_KEYS, localParts } from './notify.js';
+import { createFx, frankfurter, CURRENCIES, DEFAULT_CURRENCY, FxError } from './fx.js';
+import { pushSender, generateVAPIDKeys } from './push.js';
+import { KDF_ITERATIONS } from '../public/kdf.js';
 
-const CATEGORIES = [
+export const CATEGORIES = [
   'Food & snacks', 'Transport', 'School', 'Clothes', 'Entertainment',
   'Gifts', 'Hobbies & sport', 'Tech & games', 'Toiletries', 'Other',
 ];
-const PAYMENT_METHODS = ['Bank transfer', 'Cash', 'Added to pocket money', 'Other'];
+export const PAYMENT_METHODS = ['Bank transfer', 'Cash', 'Added to pocket money', 'Other'];
+export const CSP = "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self' 'wasm-unsafe-eval'; "
+  + "worker-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+export const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'same-origin',
+  'X-Frame-Options': 'DENY',
+  'Content-Security-Policy': CSP,
+};
 const RECEIPT_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 const MAX_RECEIPT_BYTES = 5 * 1024 * 1024;
 const COOKIE = 'bod_session';
+const SESSION_DAYS = 30;
+const LOGIN_MAX_FAILS = 10;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 
 class HttpError extends Error {
-  constructor(status, message) { super(message); this.status = status; this.expose = true; }
+  constructor(status, message) { super(message); this.status = status; }
 }
 const bad = (msg) => new HttpError(400, msg);
 
@@ -45,115 +58,137 @@ function isoDate(v, field = 'Date', { required = true } = {}) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(Date.parse(s))) throw bad(`${field} must be YYYY-MM-DD`);
   return s;
 }
-function password(v, role) {
-  const s = String(v ?? '');
-  const min = role === 'child' ? 4 : 8;
-  if (s.length < min) throw bad(`Password must be at least ${min} characters${role === 'child' ? ' (a 4-digit PIN is fine)' : ''}`);
-  if (s.length > 200) throw bad('Password is too long');
-  return s;
-}
 function username(v) {
   const s = str(v, 'Username', { max: 40 }).toLowerCase();
   if (!/^[a-z0-9._-]{2,40}$/.test(s)) throw bad('Username can only use letters, numbers, dots, dashes and underscores');
   return s;
 }
-const today = () => new Date().toISOString().slice(0, 10);
+async function credential(v) {
+  const hash = await hashCredential(v);
+  if (!hash) throw bad('Please choose a password');
+  return hash;
+}
+function timeZone(v, fallback) {
+  if (v === undefined || v === null || v === '') return fallback;
+  const tz = String(v);
+  try { new Intl.DateTimeFormat('en', { timeZone: tz }); } catch { throw bad('Unknown time zone'); }
+  return tz;
+}
+const intId = (v) => (Number.isInteger(Number(v)) ? Number(v) : -1);
 
-function createApp({
-  dbFile = path.join(__dirname, '..', 'data', 'bank-of-dad.db'), dataDir,
-  pushSender, receiptReader, fxFetcher, scheduler = false, log = console,
-} = {}) {
-  const db = openDb(dbFile);
-  const fx = createFx({ db, ...(fxFetcher ? { fetcher: fxFetcher } : {}) });
+/**
+ * @param {object} o
+ * @param {D1Database} o.db
+ * @param {{ put(name, bytes, type), get(name), delete(name) }} o.receipts  where receipt photos are kept
+ * @param {object} [o.env]  settings: VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT, FX_RATES, FX_API_URL, SETUP_CODE
+ */
+export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendOverride, log = console, now = () => Date.now() }) {
+  const q = (sql, ...a) => db.prepare(sql).bind(...a);
+  const one = (sql, ...a) => q(sql, ...a).first();
+  const all = async (sql, ...a) => (await q(sql, ...a).all()).results;
+  const run = (sql, ...a) => q(sql, ...a).run();
 
-  // ---------- push notifications (Web Push / VAPID) ----------
-  const webpush = require('web-push');
-  function vapidKeys() {
-    if (process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY) {
-      return { publicKey: process.env.VAPID_PUBLIC_KEY, privateKey: process.env.VAPID_PRIVATE_KEY };
-    }
-    const row = db.prepare("SELECT value FROM app_settings WHERE key = 'vapid'").get();
+  let schemaReady = null;
+  const ready = () => (schemaReady ??= ensureSchema(db).catch((err) => { schemaReady = null; throw err; }));
+
+  /** A value generated once and kept in app_settings (first writer wins if two instances race). */
+  async function setting(key, make) {
+    const row = await one('SELECT value FROM app_settings WHERE key = ?', key);
     if (row) return JSON.parse(row.value);
-    const keys = webpush.generateVAPIDKeys();
-    db.prepare("INSERT INTO app_settings (key, value) VALUES ('vapid', ?)").run(JSON.stringify(keys));
-    return keys;
+    await run('INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING', key, JSON.stringify(make()));
+    return JSON.parse((await one('SELECT value FROM app_settings WHERE key = ?', key)).value);
   }
-  const vapid = vapidKeys();
-  const vapidSubject = process.env.VAPID_SUBJECT || 'mailto:bank-of-dad@example.com';
-  const sender = pushSender || ((sub, payload) => webpush.sendNotification(sub, payload, {
-    TTL: 24 * 3600, urgency: 'normal',
-    vapidDetails: { subject: vapidSubject, publicKey: vapid.publicKey, privateKey: vapid.privateKey },
-  }));
-  const notifier = createNotifier({ db, sender, log });
-  if (scheduler) notifier.start();
-  const fireAndForget = (p) => Promise.resolve(p).catch((err) => log.error?.('Notification failed', err));
+  let vapidCache;
+  const getVapid = async () => (vapidCache ??= env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY
+    ? { publicKey: env.VAPID_PUBLIC_KEY, privateKey: env.VAPID_PRIVATE_KEY }
+    : await setting('vapid', generateVAPIDKeys));
+  const serverSecret = () => setting('secret', () => randomToken(32));
 
-  const readReceiptText = receiptReader || ((buf) => receipt.ocr(buf));
-  const ocrEnabled = process.env.RECEIPT_OCR !== 'off';
-
-  const receiptDir = path.resolve(dataDir || (dbFile === ':memory:' ? fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'bod-')) : path.dirname(dbFile)), 'receipts');
-  fs.mkdirSync(receiptDir, { recursive: true });
-  const limiter = auth.makeLoginLimiter();
-
-  const app = express();
-  app.disable('x-powered-by');
-  app.set('trust proxy', 'loopback');
-  app.use(express.json({ limit: '8mb' }));
-  app.use((req, res, next) => {
-    res.set({
-      'X-Content-Type-Options': 'nosniff',
-      'Referrer-Policy': 'same-origin',
-      'X-Frame-Options': 'DENY',
-      'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; frame-ancestors 'none'",
-    });
-    next();
+  const fx = createFx({
+    db, enabled: env.FX_RATES !== 'off',
+    fetcher: fxFetcher || frankfurter(env.FX_API_URL || undefined),
   });
-  // Only accept JSON bodies on writes (blocks simple cross-site form posts).
-  app.use('/api', (req, res, next) => {
-    if (['POST', 'PATCH', 'PUT', 'DELETE'].includes(req.method) && req.headers['content-type'] && !req.is('application/json')) {
-      return next(new HttpError(415, 'Expected JSON'));
+  const notifier = createNotifier({
+    db, log, now,
+    sender: sendOverride || pushSender({ getVapid, subject: env.VAPID_SUBJECT || 'mailto:bank-of-dad@example.com' }),
+  });
+
+  const today = (user) => localParts(new Date(now()), user.time_zone).date;
+
+  /** Keep working after the response is sent (Cloudflare needs waitUntil; Node just lets it run). */
+  function later(c, task) {
+    const p = Promise.resolve().then(task).catch((err) => log.error?.('Background task failed', err));
+    try { c.executionCtx.waitUntil(p); } catch { /* not on Workers */ }
+    return p;
+  }
+
+  const app = new Hono();
+
+  app.use('*', async (c, next) => {
+    await next();
+    for (const [k, v] of Object.entries(SECURITY_HEADERS)) c.header(k, v);
+  });
+  app.use('/api/*', bodyLimit({ maxSize: 8 * 1024 * 1024, onError: (c) => c.json({ error: 'That upload is too big' }, 413) }));
+  app.use('/api/*', async (c, next) => {
+    // Only accept JSON bodies on writes (blocks simple cross-site form posts).
+    const type = c.req.header('content-type');
+    if (['POST', 'PATCH', 'PUT', 'DELETE'].includes(c.req.method) && type && !/^application\/json\b/i.test(type)) {
+      throw new HttpError(415, 'Expected JSON');
     }
-    next();
+    await ready();
+    const token = getCookie(c, COOKIE);
+    c.set('token', token);
+    c.set('user', token ? await one(`
+      SELECT u.id, u.family_id, u.role, u.name, u.username, u.last_currency,
+             f.name AS family_name, f.currency, f.time_zone
+      FROM sessions s JOIN users u ON u.id = s.user_id JOIN families f ON f.id = u.family_id
+      WHERE s.token = ? AND s.expires_at > ? AND u.active = 1`, token, new Date(now()).toISOString()) : null);
+    await next();
   });
 
-  // ---------- session ----------
-  const sessionUser = db.prepare(`
-    SELECT u.id, u.family_id, u.role, u.name, u.username, u.last_currency, f.name AS family_name, f.currency
-    FROM sessions s JOIN users u ON u.id = s.user_id JOIN families f ON f.id = u.family_id
-    WHERE s.token = ? AND s.expires_at > ? AND u.active = 1`);
-  app.use((req, res, next) => {
-    const token = auth.parseCookies(req.headers.cookie)[COOKIE];
-    req.user = token ? sessionUser.get(token, new Date().toISOString()) : undefined;
-    req.token = token;
-    next();
-  });
-  const requireUser = (req, res, next) => (req.user ? next() : next(new HttpError(401, 'Please log in')));
-  const asyncRoute = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
-  const requireParent = (req, res, next) =>
-    !req.user ? next(new HttpError(401, 'Please log in'))
-      : req.user.role !== 'parent' ? next(new HttpError(403, 'Only parents can do that')) : next();
+  const body = async (c) => {
+    if (!c.req.header('content-type')) return {};
+    try { return (await c.req.json()) || {}; } catch { throw bad('Invalid JSON'); }
+  };
+  const requireUser = async (c, next) => {
+    if (!c.get('user')) throw new HttpError(401, 'Please log in');
+    await next();
+  };
+  const requireParent = async (c, next) => {
+    const u = c.get('user');
+    if (!u) throw new HttpError(401, 'Please log in');
+    if (u.role !== 'parent') throw new HttpError(403, 'Only parents can do that');
+    await next();
+  };
 
-  function setSessionCookie(req, res, token, expires) {
-    res.cookie(COOKIE, token, {
-      httpOnly: true, sameSite: 'lax', secure: req.secure, expires: new Date(expires), path: '/',
+  async function startSession(c, userId) {
+    const token = randomToken(32);
+    const expires = new Date(now() + SESSION_DAYS * 864e5);
+    await run('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)', token, userId, expires.toISOString());
+    setCookie(c, COOKIE, token, {
+      httpOnly: true, sameSite: 'Lax', secure: new URL(c.req.url).protocol === 'https:', expires, path: '/',
     });
+    return token;
   }
+  const sessionUser = (token) => one(`
+    SELECT u.id, u.family_id, u.role, u.name, u.username, u.last_currency, f.name AS family_name, f.currency, f.time_zone
+    FROM sessions s JOIN users u ON u.id = s.user_id JOIN families f ON f.id = u.family_id WHERE s.token = ?`, token);
 
   function publicMe(u) {
     return {
       id: u.id, role: u.role, name: u.name, username: u.username,
-      family: { name: u.family_name, currency: u.currency },
+      family: { name: u.family_name, currency: u.currency, time_zone: u.time_zone },
       // New claims default to the currency this person used last.
       last_currency: CURRENCIES.includes(u.last_currency) ? u.last_currency : u.currency,
     };
   }
 
   // ---------- helpers ----------
-  const getChild = (familyId, childId) => {
-    const c = db.prepare("SELECT id, name FROM users WHERE id = ? AND family_id = ? AND role = 'child'").get(Number(childId), familyId);
+  async function getChild(familyId, childId) {
+    const c = await one("SELECT id, name FROM users WHERE id = ? AND family_id = ? AND role = 'child'", intId(childId), familyId);
     if (!c) throw bad('Unknown child');
     return c;
-  };
+  }
   const expenseSelect = `
     SELECT e.*, c.name AS child_name, d.name AS decided_by_name,
            p.paid_on, p.method AS payment_method, p.reference AS payment_reference
@@ -161,9 +196,9 @@ function createApp({
     JOIN users c ON c.id = e.child_id
     LEFT JOIN users d ON d.id = e.decided_by
     LEFT JOIN payments p ON p.id = e.payment_id`;
-  function loadExpense(req, id) {
-    const e = db.prepare(`${expenseSelect} WHERE e.id = ? AND e.family_id = ?`).get(Number(id), req.user.family_id);
-    if (!e || (req.user.role === 'child' && e.child_id !== req.user.id)) throw new HttpError(404, 'Expense not found');
+  async function loadExpense(user, id) {
+    const e = await one(`${expenseSelect} WHERE e.id = ? AND e.family_id = ?`, intId(id), user.family_id);
+    if (!e || (user.role === 'child' && e.child_id !== user.id)) throw new HttpError(404, 'Expense not found');
     return e;
   }
   function shapeExpense(e) {
@@ -172,8 +207,8 @@ function createApp({
       description: e.description, category: e.category, spent_on: e.spent_on, notes: e.notes,
       amount: e.amount_pence / 100,
       currency: e.currency,
-      original_amount: (e.original_amount_pence ?? e.amount_pence) / 100,
-      fx_rate: e.fx_rate ?? 1, fx_date: e.fx_date, fx_source: e.fx_source,
+      original_amount: e.original_amount_pence / 100,
+      fx_rate: e.fx_rate, fx_date: e.fx_date, fx_source: e.fx_source,
       approved_amount: e.approved_amount_pence == null ? null : e.approved_amount_pence / 100,
       status: e.status, decision_note: e.decision_note, decided_by_name: e.decided_by_name, decided_at: e.decided_at,
       payment_id: e.payment_id, paid_on: e.paid_on, payment_method: e.payment_method, payment_reference: e.payment_reference,
@@ -213,103 +248,127 @@ function createApp({
     return { currency, original, rate, fxDate, source, home };
   }
 
-  function saveReceipt(dataUrl) {
+  async function saveReceipt(dataUrl) {
     const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl));
     if (!m) throw bad('Receipt must be a JPEG, PNG or WebP image');
-    const buf = Buffer.from(m[2], 'base64');
-    if (buf.length > MAX_RECEIPT_BYTES) throw bad('Receipt image is too large (max 5 MB)');
-    const name = `${crypto.randomBytes(16).toString('hex')}.${RECEIPT_TYPES[m[1]]}`;
-    fs.writeFileSync(path.join(receiptDir, name), buf);
+    const bytes = Buffer.from(m[2], 'base64');
+    if (bytes.length > MAX_RECEIPT_BYTES) throw bad('Receipt image is too large (max 5 MB)');
+    const name = `${randomToken(16)}.${RECEIPT_TYPES[m[1]]}`;
+    await receipts.put(name, new Uint8Array(bytes), m[1]);
     return name;
   }
-  function removeReceipt(name) {
-    if (name) fs.rm(path.join(receiptDir, path.basename(name)), { force: true }, () => {});
-  }
+  const removeReceipt = (c, name) => name && later(c, () => receipts.delete(name));
 
   // ---------- setup & auth ----------
-  app.get('/api/status', (req, res) => {
-    const { n } = db.prepare('SELECT COUNT(*) AS n FROM families').get();
-    res.json({ needsSetup: n === 0, loggedIn: !!req.user, currencies: CURRENCIES, defaultCurrency: DEFAULT_CURRENCY });
+  app.get('/api/status', async (c) => {
+    const { n } = await one('SELECT COUNT(*) AS n FROM families');
+    return c.json({
+      needsSetup: n === 0, setupCodeRequired: n === 0 && !!env.SETUP_CODE, loggedIn: !!c.get('user'),
+      currencies: CURRENCIES, defaultCurrency: DEFAULT_CURRENCY,
+    });
   });
 
-  app.post('/api/setup', (req, res) => {
-    if (db.prepare('SELECT 1 FROM families').get()) throw new HttpError(409, 'Bank of Dad is already set up');
-    const b = req.body || {};
+  app.post('/api/setup', async (c) => {
+    if (await one('SELECT 1 AS x FROM families')) throw new HttpError(409, 'Bank of Dad is already set up');
+    const b = await body(c);
+    if (env.SETUP_CODE && String(b.setupCode || '') !== String(env.SETUP_CODE)) throw new HttpError(403, 'That setup code is wrong');
     const familyName = str(b.familyName, 'Family name', { max: 80 });
     const currency = CURRENCIES.includes(b.currency) ? b.currency : DEFAULT_CURRENCY;
+    const tz = timeZone(b.timeZone, 'Australia/Sydney');
     const name = str(b.name, 'Your name', { max: 60 });
     const user = username(b.username);
-    const pw = password(b.password, 'parent');
-    const userId = tx(db, () => {
-      const { n } = db.prepare('SELECT COUNT(*) AS n FROM families').get();
-      if (n > 0) throw new HttpError(409, 'Bank of Dad is already set up');
-      const fam = db.prepare('INSERT INTO families (name, currency) VALUES (?, ?)').run(familyName, currency);
-      return db.prepare("INSERT INTO users (family_id, role, name, username, password_hash) VALUES (?, 'parent', ?, ?, ?)")
-        .run(fam.lastInsertRowid, name, user, auth.hashPassword(pw)).lastInsertRowid;
-    });
-    const s = auth.createSession(db, userId);
-    setSessionCookie(req, res, s.token, s.expires);
-    res.status(201).json({ me: publicMe(sessionUser.get(s.token, new Date().toISOString())) });
+    const hash = await credential(b.password);
+    // Both inserts happen only if there's still no family, so two simultaneous setups can't both win.
+    const [fam, parent] = await db.batch([
+      q('INSERT INTO families (name, currency, time_zone) SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM families)', familyName, currency, tz),
+      q(`INSERT INTO users (family_id, role, name, username, password_hash)
+         SELECT last_insert_rowid(), 'parent', ?, ?, ? WHERE changes() = 1`, name, user, hash),
+    ]);
+    if (fam.meta.changes !== 1 || parent.meta.changes !== 1) throw new HttpError(409, 'Bank of Dad is already set up');
+    const token = await startSession(c, parent.meta.last_row_id);
+    return c.json({ me: publicMe(await sessionUser(token)) }, 201);
   });
 
-  app.post('/api/login', (req, res) => {
-    const b = req.body || {};
-    const key = `${req.ip}|${String(b.username || '').toLowerCase()}`;
-    if (limiter.blocked(key)) throw new HttpError(429, 'Too many attempts. Try again in 15 minutes.');
-    const u = db.prepare('SELECT id, password_hash FROM users WHERE username = ? AND active = 1').get(String(b.username || '').trim());
-    if (!u || !auth.verifyPassword(String(b.password || ''), u.password_hash)) {
-      limiter.fail(key);
+  // Step 1 of logging in: the browser fetches the salt, stretches the password with it, then sends the key.
+  app.post('/api/login/salt', async (c) => {
+    const name = String((await body(c)).username || '').trim().toLowerCase();
+    const u = name ? await one('SELECT password_hash FROM users WHERE username = ? AND active = 1', name) : null;
+    const s = u && saltOf(u.password_hash);
+    return c.json(s || { salt: await decoySalt(await serverSecret(), name), iterations: KDF_ITERATIONS });
+  });
+
+  app.post('/api/login', async (c) => {
+    const b = await body(c);
+    const name = String(b.username || '').trim().toLowerCase();
+    const ip = c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for')?.split(',')[0].trim() || 'local';
+    const key = `${ip}|${name}`;
+    const t = now();
+    const hits = await one('SELECT fails, first_at FROM login_attempts WHERE key = ?', key);
+    if (hits && t - hits.first_at < LOGIN_WINDOW_MS && hits.fails >= LOGIN_MAX_FAILS) {
+      throw new HttpError(429, 'Too many attempts. Try again in 15 minutes.');
+    }
+    const u = await one('SELECT id, password_hash FROM users WHERE username = ? AND active = 1', name);
+    if (!u || !(await verifyKey(b.key, u.password_hash))) {
+      await run(`INSERT INTO login_attempts (key, fails, first_at) VALUES (?, 1, ?)
+        ON CONFLICT(key) DO UPDATE SET fails = CASE WHEN ? - first_at > ? THEN 1 ELSE fails + 1 END,
+          first_at = CASE WHEN ? - first_at > ? THEN ? ELSE first_at END`, key, t, t, LOGIN_WINDOW_MS, t, LOGIN_WINDOW_MS, t);
       throw new HttpError(401, 'Wrong username or password');
     }
-    limiter.reset(key);
-    db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(new Date().toISOString());
-    const s = auth.createSession(db, u.id);
-    setSessionCookie(req, res, s.token, s.expires);
-    res.json({ me: publicMe(sessionUser.get(s.token, new Date().toISOString())) });
+    await run('DELETE FROM login_attempts WHERE key = ?', key);
+    const token = await startSession(c, u.id);
+    return c.json({ me: publicMe(await sessionUser(token)) });
   });
 
-  app.post('/api/logout', (req, res) => {
-    if (req.token) db.prepare('DELETE FROM sessions WHERE token = ?').run(req.token);
-    res.clearCookie(COOKIE, { path: '/' });
-    res.json({ ok: true });
+  app.post('/api/logout', async (c) => {
+    const token = c.get('token');
+    if (token) await run('DELETE FROM sessions WHERE token = ?', token);
+    deleteCookie(c, COOKIE, { path: '/' });
+    return c.json({ ok: true });
   });
 
-  app.get('/api/me', requireUser, (req, res) => {
-    res.json({ me: publicMe(req.user), categories: CATEGORIES, paymentMethods: PAYMENT_METHODS, currencies: CURRENCIES });
-  });
+  app.get('/api/me', requireUser, (c) => c.json({
+    me: publicMe(c.get('user')), categories: CATEGORIES, paymentMethods: PAYMENT_METHODS, currencies: CURRENCIES,
+  }));
 
-  app.post('/api/me/password', requireUser, (req, res) => {
-    const b = req.body || {};
-    const u = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(req.user.id);
-    if (!auth.verifyPassword(String(b.current || ''), u.password_hash)) throw bad('Current password is wrong');
-    const pw = password(b.password, req.user.role);
-    db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(auth.hashPassword(pw), req.user.id);
-    db.prepare('DELETE FROM sessions WHERE user_id = ? AND token != ?').run(req.user.id, req.token);
-    res.json({ ok: true });
+  app.post('/api/me/password', requireUser, async (c) => {
+    const b = await body(c);
+    const me = c.get('user');
+    const u = await one('SELECT password_hash FROM users WHERE id = ?', me.id);
+    if (!(await verifyKey(b.current, u.password_hash))) throw bad('Current password is wrong');
+    const hash = await credential(b.password);
+    await db.batch([
+      q('UPDATE users SET password_hash = ? WHERE id = ?', hash, me.id),
+      q('DELETE FROM sessions WHERE user_id = ? AND token != ?', me.id, c.get('token')),
+    ]);
+    return c.json({ ok: true });
   });
 
   // ---------- family & members (parents) ----------
-  app.get('/api/family', requireUser, (req, res) => {
-    const members = db.prepare(`SELECT id, role, name, username, active, created_at FROM users
-      WHERE family_id = ? ${req.user.role === 'child' ? "AND role = 'parent' AND active = 1" : ''}
-      ORDER BY role DESC, name`).all(req.user.family_id);
-    const f = db.prepare('SELECT reminder_frequency, reminder_hour, reminder_weekday FROM families WHERE id = ?').get(req.user.family_id);
-    res.json({
-      name: req.user.family_name, currency: req.user.currency, members: members.map((m) => ({ ...m, active: !!m.active })),
+  app.get('/api/family', requireUser, async (c) => {
+    const me = c.get('user');
+    const members = await all(`SELECT id, role, name, username, active, created_at FROM users
+      WHERE family_id = ? ${me.role === 'child' ? "AND role = 'parent' AND active = 1" : ''}
+      ORDER BY role DESC, name`, me.family_id);
+    const f = await one('SELECT reminder_frequency, reminder_hour, reminder_weekday FROM families WHERE id = ?', me.family_id);
+    return c.json({
+      name: me.family_name, currency: me.currency, time_zone: me.time_zone,
+      members: members.map((m) => ({ ...m, active: !!m.active })),
       reminders: { frequency: f.reminder_frequency, hour: f.reminder_hour, weekday: f.reminder_weekday },
-      has_claims: !!db.prepare('SELECT 1 FROM expenses WHERE family_id = ? LIMIT 1').get(req.user.family_id),
+      has_claims: !!(await one('SELECT 1 AS x FROM expenses WHERE family_id = ? LIMIT 1', me.family_id)),
     });
   });
 
-  app.patch('/api/family', requireParent, (req, res) => {
-    const b = req.body || {};
-    const name = b.name !== undefined ? str(b.name, 'Family name', { max: 80 }) : req.user.family_name;
-    const currency = b.currency !== undefined ? b.currency : req.user.currency;
+  app.patch('/api/family', requireParent, async (c) => {
+    const b = await body(c);
+    const me = c.get('user');
+    const name = b.name !== undefined ? str(b.name, 'Family name', { max: 80 }) : me.family_name;
+    const currency = b.currency !== undefined ? b.currency : me.currency;
     if (!CURRENCIES.includes(currency)) throw bad('Unsupported currency');
-    if (currency !== req.user.currency && db.prepare('SELECT 1 FROM expenses WHERE family_id = ? LIMIT 1').get(req.user.family_id)) {
+    if (currency !== me.currency && await one('SELECT 1 AS x FROM expenses WHERE family_id = ? LIMIT 1', me.family_id)) {
       throw bad("The home currency can't be changed once there are claims, because every balance is kept in it. Claims can still be made in any currency.");
     }
-    const cur = db.prepare('SELECT reminder_frequency, reminder_hour, reminder_weekday FROM families WHERE id = ?').get(req.user.family_id);
+    const tz = timeZone(b.time_zone, me.time_zone);
+    const cur = await one('SELECT reminder_frequency, reminder_hour, reminder_weekday FROM families WHERE id = ?', me.family_id);
     const rem = b.reminders || {};
     const frequency = rem.frequency !== undefined ? rem.frequency : cur.reminder_frequency;
     if (!['off', 'daily', 'weekly'].includes(frequency)) throw bad('Reminders must be off, daily or weekly');
@@ -317,169 +376,186 @@ function createApp({
     if (!Number.isInteger(hour) || hour < 0 || hour > 23) throw bad('Reminder hour must be 0–23');
     const weekday = rem.weekday !== undefined ? Number(rem.weekday) : cur.reminder_weekday;
     if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6) throw bad('Reminder day must be 0–6');
-    const scheduleChanged = frequency !== cur.reminder_frequency || hour !== cur.reminder_hour || weekday !== cur.reminder_weekday;
-    db.prepare(`UPDATE families SET name = ?, currency = ?, reminder_frequency = ?, reminder_hour = ?, reminder_weekday = ?
-      ${scheduleChanged ? ', last_reminder_on = NULL' : ''} WHERE id = ?`).run(name, currency, frequency, hour, weekday, req.user.family_id);
-    res.json({ name, currency, reminders: { frequency, hour, weekday } });
+    const scheduleChanged = frequency !== cur.reminder_frequency || hour !== cur.reminder_hour
+      || weekday !== cur.reminder_weekday || tz !== me.time_zone;
+    await run(`UPDATE families SET name = ?, currency = ?, time_zone = ?, reminder_frequency = ?, reminder_hour = ?, reminder_weekday = ?
+      ${scheduleChanged ? ', last_reminder_on = NULL' : ''} WHERE id = ?`, name, currency, tz, frequency, hour, weekday, me.family_id);
+    return c.json({ name, currency, time_zone: tz, reminders: { frequency, hour, weekday } });
   });
 
-  app.post('/api/members', requireParent, (req, res) => {
-    const b = req.body || {};
+  app.post('/api/members', requireParent, async (c) => {
+    const b = await body(c);
+    const me = c.get('user');
     const role = b.role === 'parent' ? 'parent' : 'child';
     const name = str(b.name, 'Name', { max: 60 });
     const user = username(b.username);
-    const pw = password(b.password, role);
-    if (db.prepare('SELECT 1 FROM users WHERE username = ?').get(user)) throw new HttpError(409, 'That username is taken');
-    const r = db.prepare('INSERT INTO users (family_id, role, name, username, password_hash) VALUES (?, ?, ?, ?, ?)')
-      .run(req.user.family_id, role, name, user, auth.hashPassword(pw));
-    res.status(201).json({ id: Number(r.lastInsertRowid), role, name, username: user, active: true });
+    const hash = await credential(b.password);
+    if (await one('SELECT 1 AS x FROM users WHERE username = ?', user)) throw new HttpError(409, 'That username is taken');
+    const r = await run('INSERT INTO users (family_id, role, name, username, password_hash) VALUES (?, ?, ?, ?, ?)',
+      me.family_id, role, name, user, hash);
+    return c.json({ id: r.meta.last_row_id, role, name, username: user, active: true }, 201);
   });
 
-  app.patch('/api/members/:id', requireParent, (req, res) => {
-    const m = db.prepare('SELECT * FROM users WHERE id = ? AND family_id = ?').get(Number(req.params.id), req.user.family_id);
+  app.patch('/api/members/:id', requireParent, async (c) => {
+    const me = c.get('user');
+    const m = await one('SELECT * FROM users WHERE id = ? AND family_id = ?', intId(c.req.param('id')), me.family_id);
     if (!m) throw new HttpError(404, 'Member not found');
-    const b = req.body || {};
+    const b = await body(c);
     const name = b.name !== undefined ? str(b.name, 'Name', { max: 60 }) : m.name;
     const user = b.username !== undefined ? username(b.username) : m.username;
-    if (user !== m.username && db.prepare('SELECT 1 FROM users WHERE username = ? AND id != ?').get(user, m.id)) {
+    if (user !== m.username && await one('SELECT 1 AS x FROM users WHERE username = ? AND id != ?', user, m.id)) {
       throw new HttpError(409, 'That username is taken');
     }
-    let active = m.active;
+    let { active } = m;
     if (b.active !== undefined) {
       active = b.active ? 1 : 0;
-      if (!active && m.id === req.user.id) throw bad("You can't deactivate yourself");
+      if (!active && m.id === me.id) throw bad("You can't deactivate yourself");
       if (!active && m.role === 'parent') {
-        const { n } = db.prepare("SELECT COUNT(*) AS n FROM users WHERE family_id = ? AND role = 'parent' AND active = 1 AND id != ?").get(req.user.family_id, m.id);
+        const { n } = await one("SELECT COUNT(*) AS n FROM users WHERE family_id = ? AND role = 'parent' AND active = 1 AND id != ?", me.family_id, m.id);
         if (n === 0) throw bad('There must be at least one active parent');
       }
     }
-    const hash = b.password ? auth.hashPassword(password(b.password, m.role)) : m.password_hash;
-    db.prepare('UPDATE users SET name = ?, username = ?, active = ?, password_hash = ? WHERE id = ?').run(name, user, active, hash, m.id);
-    if (b.password || !active) db.prepare('DELETE FROM sessions WHERE user_id = ? AND token != ?').run(m.id, req.token || '');
-    res.json({ id: m.id, role: m.role, name, username: user, active: !!active });
+    const hash = b.password ? await credential(b.password) : m.password_hash;
+    const stmts = [q('UPDATE users SET name = ?, username = ?, active = ?, password_hash = ? WHERE id = ?', name, user, active, hash, m.id)];
+    if (b.password || !active) stmts.push(q('DELETE FROM sessions WHERE user_id = ? AND token != ?', m.id, c.get('token') || ''));
+    await db.batch(stmts);
+    return c.json({ id: m.id, role: m.role, name, username: user, active: !!active });
   });
 
   // ---------- expenses ----------
-  app.get('/api/expenses', requireUser, (req, res) => {
+  app.get('/api/expenses', requireUser, async (c) => {
+    const me = c.get('user');
     const where = ['e.family_id = ?'];
-    const args = [req.user.family_id];
-    const q = req.query;
-    if (req.user.role === 'child') { where.push('e.child_id = ?'); args.push(req.user.id); }
-    else if (q.child_id) { where.push('e.child_id = ?'); args.push(Number(q.child_id)); }
-    if (q.status) {
-      const statuses = String(q.status).split(',').filter((s) => ['pending', 'approved', 'rejected', 'paid'].includes(s));
+    const args = [me.family_id];
+    const qp = c.req.query();
+    if (me.role === 'child') { where.push('e.child_id = ?'); args.push(me.id); }
+    else if (qp.child_id) { where.push('e.child_id = ?'); args.push(intId(qp.child_id)); }
+    if (qp.status) {
+      const statuses = String(qp.status).split(',').filter((s) => ['pending', 'approved', 'rejected', 'paid'].includes(s));
       if (statuses.length) { where.push(`e.status IN (${statuses.map(() => '?').join(',')})`); args.push(...statuses); }
     }
-    if (q.category) { where.push('e.category = ?'); args.push(String(q.category)); }
-    if (q.from) { where.push('e.spent_on >= ?'); args.push(isoDate(q.from, 'From')); }
-    if (q.to) { where.push('e.spent_on <= ?'); args.push(isoDate(q.to, 'To')); }
-    if (q.q) { where.push('(e.description LIKE ? OR e.notes LIKE ?)'); args.push(`%${q.q}%`, `%${q.q}%`); }
-    const order = q.status === 'pending' ? 'e.created_at ASC, e.id ASC' : 'e.spent_on DESC, e.id DESC';
-    const rows = db.prepare(`${expenseSelect} WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT 1000`).all(...args);
-    res.json(rows.map(shapeExpense));
+    if (qp.category) { where.push('e.category = ?'); args.push(String(qp.category)); }
+    if (qp.from) { where.push('e.spent_on >= ?'); args.push(isoDate(qp.from, 'From')); }
+    if (qp.to) { where.push('e.spent_on <= ?'); args.push(isoDate(qp.to, 'To')); }
+    if (qp.q) { where.push('(e.description LIKE ? OR e.notes LIKE ?)'); args.push(`%${qp.q}%`, `%${qp.q}%`); }
+    const order = qp.status === 'pending' ? 'e.created_at ASC, e.id ASC' : 'e.spent_on DESC, e.id DESC';
+    const rows = await all(`${expenseSelect} WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT 1000`, ...args);
+    return c.json(rows.map(shapeExpense));
   });
 
-  app.get('/api/expenses/:id', requireUser, (req, res) => res.json(shapeExpense(loadExpense(req, req.params.id))));
+  app.get('/api/expenses/:id', requireUser, async (c) => c.json(shapeExpense(await loadExpense(c.get('user'), c.req.param('id')))));
 
-  app.post('/api/expenses', requireUser, asyncRoute(async (req, res) => {
-    const b = req.body || {};
-    const childId = req.user.role === 'child' ? req.user.id : getChild(req.user.family_id, b.child_id).id;
+  app.post('/api/expenses', requireUser, async (c) => {
+    const b = await body(c);
+    const me = c.get('user');
+    const childId = me.role === 'child' ? me.id : (await getChild(me.family_id, b.child_id)).id;
     const description = str(b.description, 'What you bought', { max: 120 });
     const original = pence(b.amount, 'Amount', 1_000_000_000);
     const category = CATEGORIES.includes(b.category) ? b.category : 'Other';
-    const spentOn = isoDate(b.spent_on || today(), 'Date');
-    if (spentOn > today()) throw bad("The date can't be in the future");
+    const spentOn = isoDate(b.spent_on || today(me), 'Date');
+    if (spentOn > today(me)) throw bad("The date can't be in the future");
     const notes = str(b.notes, 'Notes', { max: 1000, required: false });
-    const price = await priceClaim(req.user.currency, { currency: b.currency || req.user.currency, original, spentOn, manualRate: b.fx_rate });
-    const receiptFile = b.receipt ? saveReceipt(b.receipt) : null;
-    const r = db.prepare(`INSERT INTO expenses (family_id, child_id, description, amount_pence, category, spent_on, notes, receipt_file,
-        currency, original_amount_pence, fx_rate, fx_date, fx_source)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(req.user.family_id, childId, description, price.home, category, spentOn, notes, receiptFile,
-      price.currency, price.original, price.rate, price.fxDate, price.source);
-    db.prepare('UPDATE users SET last_currency = ? WHERE id = ?').run(price.currency, req.user.id);
-    const created = loadExpense(req, r.lastInsertRowid);
-    fireAndForget(notifier.claimCreated(created, req.user));
-    res.status(201).json(shapeExpense(created));
-  }));
+    const price = await priceClaim(me.currency, { currency: b.currency || me.currency, original, spentOn, manualRate: b.fx_rate });
+    const receiptFile = b.receipt ? await saveReceipt(b.receipt) : null;
+    const [ins] = await db.batch([
+      q(`INSERT INTO expenses (family_id, child_id, description, amount_pence, category, spent_on, notes, receipt_file,
+          currency, original_amount_pence, fx_rate, fx_date, fx_source)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, me.family_id, childId, description, price.home, category, spentOn, notes, receiptFile,
+      price.currency, price.original, price.rate, price.fxDate, price.source),
+      q('UPDATE users SET last_currency = ? WHERE id = ?', price.currency, me.id),
+    ]);
+    const created = await loadExpense(me, ins.meta.last_row_id);
+    later(c, () => notifier.claimCreated(created, me));
+    return c.json(shapeExpense(created), 201);
+  });
 
-  app.patch('/api/expenses/:id', requireUser, asyncRoute(async (req, res) => {
-    const e = loadExpense(req, req.params.id);
-    if (req.user.role === 'child' && e.status !== 'pending') throw bad('You can only change claims that are still waiting for approval');
+  app.patch('/api/expenses/:id', requireUser, async (c) => {
+    const me = c.get('user');
+    const e = await loadExpense(me, c.req.param('id'));
+    if (me.role === 'child' && e.status !== 'pending') throw bad('You can only change claims that are still waiting for approval');
     if (e.status === 'paid') throw bad('This claim has been paid. Undo the payment first to change it.');
-    const b = req.body || {};
+    const b = await body(c);
     const description = b.description !== undefined ? str(b.description, 'What you bought', { max: 120 }) : e.description;
-    const original = b.amount !== undefined ? pence(b.amount, 'Amount', 1_000_000_000) : (e.original_amount_pence ?? e.amount_pence);
-    const currency = b.currency !== undefined ? b.currency : (e.currency || req.user.currency);
+    const original = b.amount !== undefined ? pence(b.amount, 'Amount', 1_000_000_000) : e.original_amount_pence;
+    const currency = b.currency !== undefined ? b.currency : e.currency;
     const category = b.category !== undefined ? (CATEGORIES.includes(b.category) ? b.category : 'Other') : e.category;
     const spentOn = b.spent_on !== undefined ? isoDate(b.spent_on, 'Date') : e.spent_on;
-    if (spentOn > today()) throw bad("The date can't be in the future");
+    if (spentOn > today(me)) throw bad("The date can't be in the future");
     const notes = b.notes !== undefined ? str(b.notes, 'Notes', { max: 1000, required: false }) : e.notes;
     // Keep a manual rate unless it's replaced; re-look-up an automatic one if the currency or date changed.
     let manualRate = b.fx_rate;
     if (manualRate === undefined && e.fx_source === 'manual' && currency === e.currency) manualRate = e.fx_rate;
     let price;
-    if (manualRate === undefined && currency === e.currency && spentOn === e.spent_on && e.fx_rate) {
+    if (manualRate === undefined && currency === e.currency && spentOn === e.spent_on) {
       price = { currency, original, rate: e.fx_rate, fxDate: e.fx_date, source: e.fx_source, home: Math.round(original * e.fx_rate) };
       if (price.home < 1) throw bad('That amount is too small once converted');
     } else {
-      price = await priceClaim(req.user.currency, { currency, original, spentOn, manualRate: manualRate === null ? undefined : manualRate });
+      price = await priceClaim(me.currency, { currency, original, spentOn, manualRate: manualRate === null ? undefined : manualRate });
     }
     let receiptFile = e.receipt_file;
     if (b.receipt === null) receiptFile = null;
-    else if (b.receipt) receiptFile = saveReceipt(b.receipt);
-    db.prepare(`UPDATE expenses SET description = ?, amount_pence = ?, category = ?, spent_on = ?, notes = ?, receipt_file = ?,
+    else if (b.receipt) receiptFile = await saveReceipt(b.receipt);
+    await run(`UPDATE expenses SET description = ?, amount_pence = ?, category = ?, spent_on = ?, notes = ?, receipt_file = ?,
       currency = ?, original_amount_pence = ?, fx_rate = ?, fx_date = ?, fx_source = ?,
       approved_amount_pence = CASE WHEN approved_amount_pence > ? THEN ? ELSE approved_amount_pence END,
-      updated_at = datetime('now') WHERE id = ?`).run(description, price.home, category, spentOn, notes, receiptFile,
-      price.currency, price.original, price.rate, price.fxDate, price.source, price.home, price.home, e.id);
-    if (receiptFile !== e.receipt_file) removeReceipt(e.receipt_file);
-    res.json(shapeExpense(loadExpense(req, e.id)));
-  }));
-
-  app.delete('/api/expenses/:id', requireUser, (req, res) => {
-    const e = loadExpense(req, req.params.id);
-    if (req.user.role === 'child' && e.status !== 'pending') throw bad('You can only delete claims that are still waiting for approval');
-    if (e.status === 'paid') throw bad('This claim has been paid. Undo the payment first to delete it.');
-    db.prepare('DELETE FROM expenses WHERE id = ?').run(e.id);
-    removeReceipt(e.receipt_file);
-    res.json({ ok: true });
+      updated_at = datetime('now') WHERE id = ?`, description, price.home, category, spentOn, notes, receiptFile,
+    price.currency, price.original, price.rate, price.fxDate, price.source, price.home, price.home, e.id);
+    if (receiptFile !== e.receipt_file) removeReceipt(c, e.receipt_file);
+    return c.json(shapeExpense(await loadExpense(me, e.id)));
   });
 
-  app.post('/api/expenses/:id/decision', requireParent, (req, res) => {
-    const e = loadExpense(req, req.params.id);
-    const b = req.body || {};
+  app.delete('/api/expenses/:id', requireUser, async (c) => {
+    const me = c.get('user');
+    const e = await loadExpense(me, c.req.param('id'));
+    if (me.role === 'child' && e.status !== 'pending') throw bad('You can only delete claims that are still waiting for approval');
+    if (e.status === 'paid') throw bad('This claim has been paid. Undo the payment first to delete it.');
+    await run("DELETE FROM expenses WHERE id = ? AND status != 'paid'", e.id);
+    removeReceipt(c, e.receipt_file);
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/expenses/:id/decision', requireParent, async (c) => {
+    const me = c.get('user');
+    const e = await loadExpense(me, c.req.param('id'));
+    const b = await body(c);
     if (e.status === 'paid') throw bad('This claim has already been paid');
     const note = str(b.note, 'Note', { max: 500, required: false });
     if (b.decision === 'approve') {
       const approved = b.amount !== undefined && b.amount !== null && b.amount !== '' ? pence(b.amount, 'Approved amount') : e.amount_pence;
       if (approved > e.amount_pence) throw bad("You can't approve more than was claimed");
-      db.prepare(`UPDATE expenses SET status = 'approved', approved_amount_pence = ?, decision_note = ?, decided_by = ?,
-        decided_at = datetime('now'), updated_at = datetime('now') WHERE id = ?`).run(approved, note, req.user.id, e.id);
+      await run(`UPDATE expenses SET status = 'approved', approved_amount_pence = ?, decision_note = ?, decided_by = ?,
+        decided_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND status != 'paid'`, approved, note, me.id, e.id);
     } else if (b.decision === 'reject') {
-      db.prepare(`UPDATE expenses SET status = 'rejected', approved_amount_pence = NULL, decision_note = ?, decided_by = ?,
-        decided_at = datetime('now'), updated_at = datetime('now') WHERE id = ?`).run(note, req.user.id, e.id);
+      await run(`UPDATE expenses SET status = 'rejected', approved_amount_pence = NULL, decision_note = ?, decided_by = ?,
+        decided_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND status != 'paid'`, note, me.id, e.id);
     } else if (b.decision === 'reset') {
-      db.prepare(`UPDATE expenses SET status = 'pending', approved_amount_pence = NULL, decision_note = NULL, decided_by = NULL,
-        decided_at = NULL, updated_at = datetime('now') WHERE id = ?`).run(e.id);
+      await run(`UPDATE expenses SET status = 'pending', approved_amount_pence = NULL, decision_note = NULL, decided_by = NULL,
+        decided_at = NULL, updated_at = datetime('now') WHERE id = ? AND status != 'paid'`, e.id);
     } else {
       throw bad('Decision must be approve, reject or reset');
     }
-    const updated = loadExpense(req, e.id);
-    notifier.decisionMade(updated);
-    res.json(shapeExpense(updated));
+    const updated = await loadExpense(me, e.id);
+    if (updated.status !== 'pending') later(c, () => notifier.decisionMade(updated));
+    return c.json(shapeExpense(updated));
   });
 
-  app.get('/api/receipts/:file', requireUser, (req, res) => {
-    const file = path.basename(req.params.file);
-    const e = db.prepare('SELECT child_id FROM expenses WHERE receipt_file = ? AND family_id = ?').get(file, req.user.family_id);
-    if (!e || (req.user.role === 'child' && e.child_id !== req.user.id)) throw new HttpError(404, 'Not found');
-    res.set('Cache-Control', 'private, max-age=86400');
-    res.sendFile(path.join(receiptDir, file));
+  app.get('/api/receipts/:file', requireUser, async (c) => {
+    const me = c.get('user');
+    const file = c.req.param('file');
+    if (!/^[A-Za-z0-9_-]+\.(jpg|png|webp)$/.test(file)) throw new HttpError(404, 'Not found');
+    const e = await one('SELECT child_id FROM expenses WHERE receipt_file = ? AND family_id = ?', file, me.family_id);
+    if (!e || (me.role === 'child' && e.child_id !== me.id)) throw new HttpError(404, 'Not found');
+    const got = await receipts.get(file);
+    if (!got) throw new HttpError(404, 'Not found');
+    return new Response(got.body, {
+      headers: { 'Content-Type': got.type || 'application/octet-stream', 'Cache-Control': 'private, max-age=86400', ...SECURITY_HEADERS },
+    });
   });
 
   // ---------- balances & payments ----------
-  app.get('/api/balances', requireUser, (req, res) => {
-    const rows = db.prepare(`
+  app.get('/api/balances', requireUser, async (c) => {
+    const me = c.get('user');
+    const rows = await all(`
       SELECT u.id, u.name, u.active,
         COALESCE(SUM(CASE WHEN e.status = 'pending' THEN 1 END), 0) AS pending_count,
         COALESCE(SUM(CASE WHEN e.status = 'pending' THEN e.amount_pence END), 0) AS pending_pence,
@@ -487,180 +563,183 @@ function createApp({
         COALESCE(SUM(CASE WHEN e.status = 'approved' THEN e.approved_amount_pence END), 0) AS owed_pence,
         COALESCE(SUM(CASE WHEN e.status = 'paid' THEN e.approved_amount_pence END), 0) AS paid_pence
       FROM users u LEFT JOIN expenses e ON e.child_id = u.id
-      WHERE u.family_id = ? AND u.role = 'child' ${req.user.role === 'child' ? 'AND u.id = ?' : ''}
-      GROUP BY u.id ORDER BY u.active DESC, u.name`).all(...[req.user.family_id, ...(req.user.role === 'child' ? [req.user.id] : [])]);
-    res.json(rows.map((r) => ({
+      WHERE u.family_id = ? AND u.role = 'child' ${me.role === 'child' ? 'AND u.id = ?' : ''}
+      GROUP BY u.id ORDER BY u.active DESC, u.name`, ...[me.family_id, ...(me.role === 'child' ? [me.id] : [])]);
+    return c.json(rows.map((r) => ({
       child_id: r.id, name: r.name, active: !!r.active,
       pending_count: r.pending_count, pending: r.pending_pence / 100,
       owed_count: r.owed_count, owed: r.owed_pence / 100, paid: r.paid_pence / 100,
     })));
   });
 
-  app.get('/api/payments', requireUser, (req, res) => {
+  app.get('/api/payments', requireUser, async (c) => {
+    const me = c.get('user');
     const where = ['p.family_id = ?'];
-    const args = [req.user.family_id];
-    if (req.user.role === 'child') { where.push('p.child_id = ?'); args.push(req.user.id); }
-    else if (req.query.child_id) { where.push('p.child_id = ?'); args.push(Number(req.query.child_id)); }
-    const rows = db.prepare(`
+    const args = [me.family_id];
+    if (me.role === 'child') { where.push('p.child_id = ?'); args.push(me.id); }
+    else if (c.req.query('child_id')) { where.push('p.child_id = ?'); args.push(intId(c.req.query('child_id'))); }
+    const rows = await all(`
       SELECT p.*, c.name AS child_name, r.name AS recorded_by_name,
         (SELECT COUNT(*) FROM expenses e WHERE e.payment_id = p.id) AS item_count
       FROM payments p JOIN users c ON c.id = p.child_id JOIN users r ON r.id = p.recorded_by
-      WHERE ${where.join(' AND ')} ORDER BY p.paid_on DESC, p.id DESC LIMIT 500`).all(...args);
-    res.json(rows.map((p) => ({
+      WHERE ${where.join(' AND ')} ORDER BY p.paid_on DESC, p.id DESC LIMIT 500`, ...args);
+    return c.json(rows.map((p) => ({
       id: p.id, child_id: p.child_id, child_name: p.child_name, amount: p.amount_pence / 100,
       method: p.method, reference: p.reference, paid_on: p.paid_on, recorded_by_name: p.recorded_by_name,
       item_count: p.item_count, created_at: p.created_at,
     })));
   });
 
-  app.post('/api/payments', requireParent, (req, res) => {
-    const b = req.body || {};
-    const child = getChild(req.user.family_id, b.child_id);
+  app.post('/api/payments', requireParent, async (c) => {
+    const me = c.get('user');
+    const b = await body(c);
+    const child = await getChild(me.family_id, b.child_id);
     const ids = Array.isArray(b.expense_ids) ? [...new Set(b.expense_ids.map(Number).filter(Number.isInteger))] : [];
     if (!ids.length) throw bad('Pick at least one approved claim to pay');
+    if (ids.length > 500) throw bad('That is too many claims for one payment');
     const method = PAYMENT_METHODS.includes(b.method) ? b.method : 'Other';
     const reference = str(b.reference, 'Reference', { max: 120, required: false });
-    const paidOn = isoDate(b.paid_on || today(), 'Payment date');
-    const id = tx(db, () => {
-      const rows = db.prepare(`SELECT id, approved_amount_pence FROM expenses
-        WHERE id IN (${ids.map(() => '?').join(',')}) AND family_id = ? AND child_id = ? AND status = 'approved'`)
-        .all(...ids, req.user.family_id, child.id);
-      if (rows.length !== ids.length) throw bad('Some of those claims are not approved or belong to someone else');
-      const total = rows.reduce((s, r) => s + r.approved_amount_pence, 0);
-      const pid = db.prepare(`INSERT INTO payments (family_id, child_id, amount_pence, method, reference, paid_on, recorded_by)
-        VALUES (?, ?, ?, ?, ?, ?, ?)`).run(req.user.family_id, child.id, total, method, reference, paidOn, req.user.id).lastInsertRowid;
-      const upd = db.prepare("UPDATE expenses SET status = 'paid', payment_id = ?, updated_at = datetime('now') WHERE id = ?");
-      for (const r of rows) upd.run(pid, r.id);
-      return Number(pid);
-    });
-    const p = db.prepare('SELECT * FROM payments WHERE id = ?').get(id);
-    fireAndForget(notifier.paymentRecorded(p, ids.length));
-    res.status(201).json({ id, child_id: child.id, amount: p.amount_pence / 100, method, reference, paid_on: paidOn, item_count: ids.length });
+    const paidOn = isoDate(b.paid_on || today(me), 'Payment date');
+    const marks = ids.map(() => '?').join(',');
+    // One atomic batch: the payment is only created if every claim is still approved and belongs to this child,
+    // and the claims are only marked paid if the payment was created.
+    const [ins, upd] = await db.batch([
+      q(`INSERT INTO payments (family_id, child_id, amount_pence, method, reference, paid_on, recorded_by)
+         SELECT ?, ?, SUM(approved_amount_pence), ?, ?, ?, ? FROM expenses
+         WHERE id IN (${marks}) AND family_id = ? AND child_id = ? AND status = 'approved'
+         HAVING COUNT(*) = ?`, me.family_id, child.id, method, reference, paidOn, me.id, ...ids, me.family_id, child.id, ids.length),
+      q(`UPDATE expenses SET status = 'paid', payment_id = last_insert_rowid(), updated_at = datetime('now')
+         WHERE changes() = 1 AND id IN (${marks}) AND status = 'approved'`, ...ids),
+    ]);
+    if (ins.meta.changes !== 1 || upd.meta.changes !== ids.length) {
+      if (ins.meta.changes === 1) { // can't happen inside one batch, but never leave a half-made payment behind
+        await db.batch([
+          q("UPDATE expenses SET status = 'approved', payment_id = NULL WHERE payment_id = ?", ins.meta.last_row_id),
+          q('DELETE FROM payments WHERE id = ?', ins.meta.last_row_id),
+        ]);
+      }
+      throw bad('Some of those claims are not approved or belong to someone else');
+    }
+    const p = await one('SELECT * FROM payments WHERE id = ?', ins.meta.last_row_id);
+    later(c, () => notifier.paymentRecorded(p, ids.length));
+    return c.json({ id: p.id, child_id: child.id, amount: p.amount_pence / 100, method, reference, paid_on: paidOn, item_count: ids.length }, 201);
   });
 
-  app.delete('/api/payments/:id', requireParent, (req, res) => {
-    const p = db.prepare('SELECT id FROM payments WHERE id = ? AND family_id = ?').get(Number(req.params.id), req.user.family_id);
+  app.delete('/api/payments/:id', requireParent, async (c) => {
+    const me = c.get('user');
+    const p = await one('SELECT id FROM payments WHERE id = ? AND family_id = ?', intId(c.req.param('id')), me.family_id);
     if (!p) throw new HttpError(404, 'Payment not found');
-    tx(db, () => {
-      db.prepare("UPDATE expenses SET status = 'approved', payment_id = NULL, updated_at = datetime('now') WHERE payment_id = ?").run(p.id);
-      db.prepare('DELETE FROM payments WHERE id = ?').run(p.id);
-    });
-    res.json({ ok: true });
+    await db.batch([
+      q("UPDATE expenses SET status = 'approved', payment_id = NULL, updated_at = datetime('now') WHERE payment_id = ?", p.id),
+      q('DELETE FROM payments WHERE id = ?', p.id),
+    ]);
+    return c.json({ ok: true });
   });
 
   // ---------- exchange rates ----------
-  app.get('/api/fx', requireUser, asyncRoute(async (req, res) => {
-    const from = String(req.query.from || '');
-    const date = isoDate(req.query.date || today(), 'Date');
+  app.get('/api/fx', requireUser, async (c) => {
+    const me = c.get('user');
+    const from = String(c.req.query('from') || '');
+    const date = isoDate(c.req.query('date') || today(me), 'Date');
     if (!CURRENCIES.includes(from)) throw bad('Unsupported currency');
     try {
-      const r = await fx.getRate(from, req.user.currency, date > today() ? today() : date);
-      res.json({ from, to: req.user.currency, ...r });
+      const r = await fx.getRate(from, me.currency, date > today(me) ? today(me) : date);
+      return c.json({ from, to: me.currency, ...r });
     } catch (err) {
       if (!(err instanceof FxError)) throw err;
-      throw new HttpError(503, `Couldn't look up the ${from} → ${req.user.currency} rate right now. You can type the rate in yourself.`);
+      throw new HttpError(503, `Couldn't look up the ${from} → ${me.currency} rate right now. You can type the rate in yourself.`);
     }
-  }));
+  });
 
   // ---------- notifications ----------
-
-  app.get('/api/push/config', requireUser, (req, res) => {
-    const devices = db.prepare('SELECT COUNT(*) AS n FROM push_subscriptions WHERE user_id = ?').get(req.user.id).n;
-    res.json({ publicKey: vapid.publicKey, devices, prefs: notifier.prefs(req.user.id) });
+  app.get('/api/push/config', requireUser, async (c) => {
+    const me = c.get('user');
+    const { n } = await one('SELECT COUNT(*) AS n FROM push_subscriptions WHERE user_id = ?', me.id);
+    return c.json({ publicKey: (await getVapid()).publicKey, devices: n, prefs: await notifier.prefs(me.id) });
   });
 
-  app.post('/api/push/subscribe', requireUser, (req, res) => {
-    const sub = (req.body || {}).subscription || {};
+  app.post('/api/push/subscribe', requireUser, async (c) => {
+    const sub = (await body(c)).subscription || {};
     const endpoint = String(sub.endpoint || '');
-    const { p256dh, auth: authKey } = sub.keys || {};
-    if (!/^https:\/\//.test(endpoint) || endpoint.length > 1000 || !p256dh || !authKey) throw bad('Invalid push subscription');
-    db.prepare(`INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, user_agent) VALUES (?, ?, ?, ?, ?)
+    const { p256dh, auth } = sub.keys || {};
+    if (!/^https:\/\//.test(endpoint) || endpoint.length > 1000 || !p256dh || !auth) throw bad('Invalid push subscription');
+    await run(`INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, user_agent) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth,
-      user_agent = excluded.user_agent`).run(req.user.id, endpoint, String(p256dh), String(authKey), String(req.headers['user-agent'] || '').slice(0, 300));
-    res.status(201).json({ ok: true });
+      user_agent = excluded.user_agent`, c.get('user').id, endpoint, String(p256dh).slice(0, 200), String(auth).slice(0, 100),
+    String(c.req.header('user-agent') || '').slice(0, 300));
+    return c.json({ ok: true }, 201);
   });
 
-  app.post('/api/push/unsubscribe', requireUser, (req, res) => {
-    db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?').run(String((req.body || {}).endpoint || ''), req.user.id);
-    res.json({ ok: true });
+  app.post('/api/push/unsubscribe', requireUser, async (c) => {
+    await run('DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?', String((await body(c)).endpoint || ''), c.get('user').id);
+    return c.json({ ok: true });
   });
 
-  app.post('/api/push/test', requireUser, asyncRoute(async (req, res) => {
-    const r = await notifier.sendToUsers([req.user.id], {
+  app.post('/api/push/test', requireUser, async (c) => {
+    const me = c.get('user');
+    const r = await notifier.sendToUsers([me.id], {
       title: '🔔 Bank of Dad notifications are on',
-      body: req.user.role === 'parent' ? "You'll hear about new claims and money you still owe." : "You'll hear when your claims are approved and paid.",
+      body: me.role === 'parent' ? "You'll hear about new claims and money you still owe." : "You'll hear when your claims are approved and paid.",
       url: '/#/account', tag: 'test',
     });
     if (!r.sent) throw bad(r.failed ? 'Could not reach this device. Try turning notifications off and on again.' : 'No devices are set up for notifications yet');
-    res.json(r);
-  }));
-
-  app.patch('/api/me/notifications', requireUser, (req, res) => {
-    const cur = notifier.prefs(req.user.id);
-    const b = req.body || {};
-    const next = Object.fromEntries(PREF_KEYS.map((k) => [k, b[k] !== undefined ? (b[k] ? 1 : 0) : (cur[k] ? 1 : 0)]));
-    db.prepare(`INSERT INTO notify_prefs (user_id, new_claims, decisions, payments, reminders) VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT(user_id) DO UPDATE SET new_claims = excluded.new_claims, decisions = excluded.decisions,
-      payments = excluded.payments, reminders = excluded.reminders`).run(req.user.id, next.new_claims, next.decisions, next.payments, next.reminders);
-    res.json(notifier.prefs(req.user.id));
+    return c.json(r);
   });
 
-  app.post('/api/reminders/send', requireParent, asyncRoute(async (req, res) => {
-    res.json(await notifier.sendReminders(req.user.family_id));
-  }));
+  app.patch('/api/me/notifications', requireUser, async (c) => {
+    const me = c.get('user');
+    const cur = await notifier.prefs(me.id);
+    const b = await body(c);
+    const next = Object.fromEntries(PREF_KEYS.map((k) => [k, b[k] !== undefined ? (b[k] ? 1 : 0) : (cur[k] ? 1 : 0)]));
+    await run(`INSERT INTO notify_prefs (user_id, new_claims, decisions, payments, reminders) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(user_id) DO UPDATE SET new_claims = excluded.new_claims, decisions = excluded.decisions,
+      payments = excluded.payments, reminders = excluded.reminders`, me.id, next.new_claims, next.decisions, next.payments, next.reminders);
+    return c.json(await notifier.prefs(me.id));
+  });
 
-  // ---------- receipt reading ----------
-  app.post('/api/receipts/scan', requireUser, asyncRoute(async (req, res) => {
-    if (!ocrEnabled) throw new HttpError(503, 'Receipt reading is switched off on this server');
-    const m = /^data:image\/(?:jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String((req.body || {}).image || ''));
-    if (!m) throw bad('Send a JPEG, PNG or WebP photo');
-    const buf = Buffer.from(m[1], 'base64');
-    if (buf.length > MAX_RECEIPT_BYTES) throw bad('Photo is too large (max 5 MB)');
-    let text;
-    try {
-      text = await readReceiptText(buf);
-    } catch (err) {
-      log.error?.('Receipt OCR failed', err);
-      throw new HttpError(502, "Couldn't read that photo. You can still type the details in.");
-    }
-    const fields = receipt.parseReceipt(text, { monthFirst: req.user.currency === 'USD' });
-    res.json({ ...fields, text: text.slice(0, 4000) });
-  }));
+  app.post('/api/reminders/send', requireParent, async (c) => c.json(await notifier.sendReminders(c.get('user').family_id)));
 
   // ---------- analytics ----------
-  app.get('/api/analytics', requireUser, (req, res) => {
+  function filters(c) {
+    const me = c.get('user');
     const where = ['e.family_id = ?'];
-    const args = [req.user.family_id];
-    if (req.user.role === 'child') { where.push('e.child_id = ?'); args.push(req.user.id); }
-    else if (req.query.child_id) { where.push('e.child_id = ?'); args.push(Number(req.query.child_id)); }
-    if (req.query.from) { where.push('e.spent_on >= ?'); args.push(isoDate(req.query.from, 'From')); }
-    if (req.query.to) { where.push('e.spent_on <= ?'); args.push(isoDate(req.query.to, 'To')); }
-    const W = where.join(' AND ');
+    const args = [me.family_id];
+    if (me.role === 'child') { where.push('e.child_id = ?'); args.push(me.id); }
+    else if (c.req.query('child_id')) { where.push('e.child_id = ?'); args.push(intId(c.req.query('child_id'))); }
+    if (c.req.query('from')) { where.push('e.spent_on >= ?'); args.push(isoDate(c.req.query('from'), 'From')); }
+    if (c.req.query('to')) { where.push('e.spent_on <= ?'); args.push(isoDate(c.req.query('to'), 'To')); }
+    return { W: where.join(' AND '), args };
+  }
+
+  app.get('/api/analytics', requireUser, async (c) => {
+    const { W, args } = filters(c);
     // "Spend" = what was actually approved (approved + paid). Pending/rejected are reported separately.
     const SPEND = "CASE WHEN e.status IN ('approved','paid') THEN e.approved_amount_pence ELSE 0 END";
-    const totals = db.prepare(`SELECT
-        COUNT(*) AS claims,
-        COALESCE(SUM(e.amount_pence), 0) AS claimed,
-        COALESCE(SUM(${SPEND}), 0) AS approved,
-        COALESCE(SUM(CASE WHEN e.status = 'paid' THEN e.approved_amount_pence END), 0) AS paid,
-        COALESCE(SUM(CASE WHEN e.status = 'approved' THEN e.approved_amount_pence END), 0) AS owed,
-        COALESCE(SUM(CASE WHEN e.status = 'pending' THEN e.amount_pence END), 0) AS pending,
-        COALESCE(SUM(CASE WHEN e.status = 'rejected' THEN e.amount_pence END), 0) AS rejected,
-        COUNT(CASE WHEN e.status IN ('approved','paid') THEN 1 END) AS approved_count,
-        COUNT(CASE WHEN e.status = 'rejected' THEN 1 END) AS rejected_count,
-        MIN(e.spent_on) AS first_date, MAX(e.spent_on) AS last_date
-      FROM expenses e WHERE ${W}`).get(...args);
-    const byCategory = db.prepare(`SELECT e.category, COUNT(*) AS count, SUM(${SPEND}) AS approved, SUM(e.amount_pence) AS claimed
-      FROM expenses e WHERE ${W} AND e.status != 'rejected' GROUP BY e.category ORDER BY approved DESC, claimed DESC`).all(...args);
-    const byMonth = db.prepare(`SELECT substr(e.spent_on, 1, 7) AS month, COUNT(*) AS count, SUM(${SPEND}) AS approved, SUM(e.amount_pence) AS claimed
-      FROM expenses e WHERE ${W} AND e.status != 'rejected' GROUP BY month ORDER BY month`).all(...args);
-    const byChild = db.prepare(`SELECT e.child_id, c.name, COUNT(*) AS count, SUM(${SPEND}) AS approved, SUM(e.amount_pence) AS claimed
-      FROM expenses e JOIN users c ON c.id = e.child_id WHERE ${W} AND e.status != 'rejected' GROUP BY e.child_id ORDER BY c.name`).all(...args);
-    const topItems = db.prepare(`${expenseSelect} WHERE ${W} AND e.status IN ('approved','paid')
-      ORDER BY e.approved_amount_pence DESC LIMIT 5`).all(...args);
+    const [totalsR, byCategoryR, byMonthR, byChildR, topItemsR] = await db.batch([
+      q(`SELECT
+          COUNT(*) AS claims,
+          COALESCE(SUM(e.amount_pence), 0) AS claimed,
+          COALESCE(SUM(${SPEND}), 0) AS approved,
+          COALESCE(SUM(CASE WHEN e.status = 'paid' THEN e.approved_amount_pence END), 0) AS paid,
+          COALESCE(SUM(CASE WHEN e.status = 'approved' THEN e.approved_amount_pence END), 0) AS owed,
+          COALESCE(SUM(CASE WHEN e.status = 'pending' THEN e.amount_pence END), 0) AS pending,
+          COALESCE(SUM(CASE WHEN e.status = 'rejected' THEN e.amount_pence END), 0) AS rejected,
+          COUNT(CASE WHEN e.status IN ('approved','paid') THEN 1 END) AS approved_count,
+          COUNT(CASE WHEN e.status = 'rejected' THEN 1 END) AS rejected_count,
+          MIN(e.spent_on) AS first_date, MAX(e.spent_on) AS last_date
+        FROM expenses e WHERE ${W}`, ...args),
+      q(`SELECT e.category, COUNT(*) AS count, SUM(${SPEND}) AS approved, SUM(e.amount_pence) AS claimed
+        FROM expenses e WHERE ${W} AND e.status != 'rejected' GROUP BY e.category ORDER BY approved DESC, claimed DESC`, ...args),
+      q(`SELECT substr(e.spent_on, 1, 7) AS month, COUNT(*) AS count, SUM(${SPEND}) AS approved, SUM(e.amount_pence) AS claimed
+        FROM expenses e WHERE ${W} AND e.status != 'rejected' GROUP BY month ORDER BY month`, ...args),
+      q(`SELECT e.child_id, c.name, COUNT(*) AS count, SUM(${SPEND}) AS approved, SUM(e.amount_pence) AS claimed
+        FROM expenses e JOIN users c ON c.id = e.child_id WHERE ${W} AND e.status != 'rejected' GROUP BY e.child_id ORDER BY c.name`, ...args),
+      q(`${expenseSelect} WHERE ${W} AND e.status IN ('approved','paid') ORDER BY e.approved_amount_pence DESC LIMIT 5`, ...args),
+    ]);
+    const totals = totalsR.results[0];
     const p = (v) => (v || 0) / 100;
     const decided = totals.approved_count + totals.rejected_count;
-    res.json({
+    return c.json({
       totals: {
         claims: totals.claims, claimed: p(totals.claimed), approved: p(totals.approved), paid: p(totals.paid),
         owed: p(totals.owed), pending: p(totals.pending), rejected: p(totals.rejected),
@@ -668,61 +747,57 @@ function createApp({
         average_claim: totals.claims ? p(totals.claimed) / totals.claims : 0,
         first_date: totals.first_date, last_date: totals.last_date,
       },
-      byCategory: byCategory.map((r) => ({ category: r.category, count: r.count, approved: p(r.approved), claimed: p(r.claimed) })),
-      byMonth: byMonth.map((r) => ({ month: r.month, count: r.count, approved: p(r.approved), claimed: p(r.claimed) })),
-      byChild: byChild.map((r) => ({ child_id: r.child_id, name: r.name, count: r.count, approved: p(r.approved), claimed: p(r.claimed) })),
-      topItems: topItems.map(shapeExpense),
+      byCategory: byCategoryR.results.map((r) => ({ category: r.category, count: r.count, approved: p(r.approved), claimed: p(r.claimed) })),
+      byMonth: byMonthR.results.map((r) => ({ month: r.month, count: r.count, approved: p(r.approved), claimed: p(r.claimed) })),
+      byChild: byChildR.results.map((r) => ({ child_id: r.child_id, name: r.name, count: r.count, approved: p(r.approved), claimed: p(r.claimed) })),
+      topItems: topItemsR.results.map(shapeExpense),
     });
   });
 
-  app.get('/api/export.csv', requireUser, (req, res) => {
-    const where = ['e.family_id = ?'];
-    const args = [req.user.family_id];
-    if (req.user.role === 'child') { where.push('e.child_id = ?'); args.push(req.user.id); }
-    else if (req.query.child_id) { where.push('e.child_id = ?'); args.push(Number(req.query.child_id)); }
-    if (req.query.from) { where.push('e.spent_on >= ?'); args.push(isoDate(req.query.from, 'From')); }
-    if (req.query.to) { where.push('e.spent_on <= ?'); args.push(isoDate(req.query.to, 'To')); }
-    const rows = db.prepare(`${expenseSelect} WHERE ${where.join(' AND ')} ORDER BY e.spent_on, e.id`).all(...args);
+  app.get('/api/export.csv', requireUser, async (c) => {
+    const me = c.get('user');
+    const { W, args } = filters(c);
+    const rows = await all(`${expenseSelect} WHERE ${W} ORDER BY e.spent_on, e.id`, ...args);
     const cell = (v) => {
       let s = v == null ? '' : String(v);
       if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`; // neutralise spreadsheet formulas
       return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
     };
-    const header = ['Date', 'Child', 'Description', 'Category', `Claimed (${req.user.currency})`, `Approved (${req.user.currency})`, 'Status', 'Paid on', 'Payment method', 'Notes', 'Parent note',
+    const header = ['Date', 'Child', 'Description', 'Category', `Claimed (${me.currency})`, `Approved (${me.currency})`, 'Status', 'Paid on', 'Payment method', 'Notes', 'Parent note',
       'Spent in currency', 'Amount spent', 'Exchange rate', 'Rate date', 'Rate source'];
     const lines = [header.join(',')].concat(rows.map((e) => [
       e.spent_on, e.child_name, e.description, e.category, (e.amount_pence / 100).toFixed(2),
       e.approved_amount_pence == null ? '' : (e.approved_amount_pence / 100).toFixed(2),
       e.status, e.paid_on, e.payment_method, e.notes, e.decision_note,
-      e.currency || req.user.currency, ((e.original_amount_pence ?? e.amount_pence) / 100).toFixed(2), e.fx_rate ?? 1, e.fx_date,
+      e.currency, (e.original_amount_pence / 100).toFixed(2), e.fx_rate, e.fx_date,
       e.fx_source === 'auto' ? 'ECB reference rate' : e.fx_source === 'manual' ? 'Entered manually' : '',
     ].map(cell).join(',')));
-    res.set('Content-Type', 'text/csv; charset=utf-8');
-    res.set('Content-Disposition', `attachment; filename="bank-of-dad-${today()}.csv"`);
-    res.send('\uFEFF' + lines.join('\r\n') + '\r\n');
+    return c.body(`\uFEFF${lines.join('\r\n')}\r\n`, 200, {
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': `attachment; filename="bank-of-dad-${today(me)}.csv"`,
+    });
   });
 
-  app.use('/api', (req, res, next) => next(new HttpError(404, 'Not found')));
-
-  // ---------- static front end ----------
-  const pub = path.join(__dirname, '..', 'public');
-  app.use(express.static(pub, { index: 'index.html', maxAge: 0 }));
-  app.get('*', (req, res) => res.sendFile(path.join(pub, 'index.html')));
+  app.all('/api/*', () => { throw new HttpError(404, 'Not found'); });
 
   // ---------- errors ----------
-  // eslint-disable-next-line no-unused-vars
-  app.use((err, req, res, next) => {
-    if (err.type === 'entity.too.large') return res.status(413).json({ error: 'That upload is too big' });
-    if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'Invalid JSON' });
-    const status = err.status || 500;
-    if (status >= 500) console.error(err);
-    res.status(status).json({ error: status >= 500 && !err.expose ? 'Something went wrong' : err.message });
+  app.onError((err, c) => {
+    const status = err instanceof HttpError ? err.status : (err.status || 500);
+    if (status >= 500) log.error?.(err);
+    const res = c.json({ error: err instanceof HttpError || status < 500 ? err.message : 'Something went wrong' }, status);
+    for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.headers.set(k, v);
+    return res;
   });
 
-  app.locals.db = db;
-  app.locals.notifier = notifier;
-  app.locals.close = async () => { notifier.stop(); await receipt.shutdown(); };
-  return app;
-}
+  /** The scheduled job: reminders, left-over decision summaries, and tidying up old rows. */
+  async function scheduled(at = new Date(now())) {
+    await ready();
+    await notifier.tick(at);
+    await db.batch([
+      q('DELETE FROM sessions WHERE expires_at <= ?', at.toISOString()),
+      q('DELETE FROM login_attempts WHERE first_at < ?', at.getTime() - LOGIN_WINDOW_MS),
+    ]);
+  }
 
-module.exports = { createApp, CATEGORIES, PAYMENT_METHODS };
+  return { app, notifier, scheduled, ready };
+}

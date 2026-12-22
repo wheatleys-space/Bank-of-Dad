@@ -1,6 +1,6 @@
 # 🏦 Bank of Dad
 
-A small, self-hosted family web app for expense claims:
+A small family web app for expense claims. It runs on **Cloudflare Workers** (free plan). **To put it online, follow [SETUP.md](SETUP.md).** It can also run on your own computer with Node.
 
 - **Kids** log what they've spent and want paying back, in one of two ways:
   - **📷 Snap the receipt:** take a photo and the app reads the shop, total, date and category from it. The kid checks the details and sends.
@@ -14,9 +14,9 @@ A small, self-hosted family web app for expense claims:
 
 It works on phones. Open it in the browser and use "Add to Home Screen" to get an app icon.
 
-## Quick start
+## Quick start (on your own computer)
 
-Requires **Node.js 22.13 or newer**. It uses Node's built-in SQLite, so there's no database to install.
+Requires **Node.js 22.13 or newer**. Locally it uses Node's built-in SQLite instead of Cloudflare D1, so there's no database to install. `npx wrangler dev` runs the Cloudflare version locally instead (see SETUP.md).
 
 ```bash
 npm install
@@ -41,19 +41,19 @@ npm test
 
 ## Configuration
 
+On Cloudflare, these are set under **Settings → Variables and Secrets**. With Node, they're environment variables.
+
 | Variable   | Default   | Purpose                                                      |
 |------------|-----------|--------------------------------------------------------------|
-| `PORT`     | `3000`    | Port to listen on                                            |
-| `HOST`     | `0.0.0.0` | Interface to bind                                            |
-| `DATA_DIR` | `./data`  | Where the SQLite database and receipt photos are stored      |
-| `TZ`       | system    | Time zone for scheduled reminders, e.g. `Europe/London`      |
 | `VAPID_SUBJECT` | `mailto:bank-of-dad@example.com` | Contact address sent to push services. Set this to your own email address |
-| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | generated | Push keys. Generated on first run and stored in the database unless you set them |
-| `RECEIPT_OCR` | on     | Set to `off` to disable reading receipt photos               |
+| `SETUP_CODE` | none    | If set, the first-time setup form asks for this code (stops a stranger setting up your bank first) |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | generated | Push keys. Generated on first use and stored in the database unless you set them |
 | `FX_RATES` | on        | Set to `off` to disable automatic exchange rates (rates must then be typed in) |
 | `FX_API_URL` | `https://api.frankfurter.dev/v1` | Exchange-rate service (any Frankfurter-compatible API) |
+| `PORT` / `HOST` | `3000` / `0.0.0.0` | Node only: where to listen |
+| `DATA_DIR` | `./data`  | Node only: where the SQLite database and receipt photos are stored. **Back it up** |
 
-**Back up `DATA_DIR`.** It holds everything, including the push notification keys. If the keys are lost, everyone has to turn notifications on again.
+The family's **time zone** (used for reminder times and for "today") is set on the Family page.
 
 ## Notifications
 
@@ -75,22 +75,40 @@ Each person turns notifications on per device: on their account page (⚙️ at 
 
 ## Receipt reading
 
-Receipt photos are read **on your own server** with [Tesseract](https://github.com/naptha/tesseract.js) OCR. Photos never go to a third-party service and no API key is needed. A typical photo takes about a second to read (longer on a Raspberry Pi). The app pulls out the shop name, the total (it prefers "Total" or "Amount due" over subtotals and VAT), the date and a likely category. Anything it can't find is flagged for the kid to type in. It does best with flat, well-lit photos of printed receipts. Handwritten receipts won't read.
+Receipt photos are read **on the phone itself** by [Tesseract](https://github.com/naptha/tesseract.js) OCR, compiled to WebAssembly. Photos are never sent to a third-party service and no API key is needed. The reader (about 7 MB) is downloaded from your own site the first time, then cached. After that, a typical photo takes a second or two to read.
+
+The app pulls out:
+- the shop name;
+- the total (it prefers "Total" or "Amount due" over subtotals and tax);
+- the date;
+- a likely category.
+
+Anything it can't find is flagged for the kid to type in. It does best with flat, well-lit photos of printed receipts. Handwritten receipts won't read.
 
 ## Running it for the family
 
-To use it from everyone's phones, run it somewhere they can all reach:
+The easiest way is Cloudflare: see **[SETUP.md](SETUP.md)**. It gives you an HTTPS address that works from everyone's phones, with nothing to keep running at home.
 
-- **At home:** run it on any always-on machine (a Raspberry Pi, a NAS or an old laptop), then open `http://<that-machine's-IP>:3000` on your home Wi‑Fi.
-- **Over the internet:** deploy to any Node host that has a persistent disk (Fly.io, Railway, Render with a disk, or a small VPS), and point `DATA_DIR` at the persistent volume. Put it behind **HTTPS**. Most hosts do this for you. Session cookies are marked `Secure` automatically when the request arrives over HTTPS. If you use your own reverse proxy, adjust `trust proxy` in `src/app.js`.
+You can also run `npm start` on any always-on machine (a Raspberry Pi, NAS or old laptop). Note that logging in and push notifications need HTTPS (or `localhost`), so a plain `http://192.168…` address on your home Wi-Fi won't work for the family.
 
 ## How it works
 
-- `server.js` is the entry point. `src/app.js` holds the Express API and `src/db.js` the SQLite schema.
-- `src/notify.js` sends Web Push notifications and runs the reminder scheduler. `src/receipt.js` does the receipt OCR and parsing.
-- `public/` is a dependency-free single-page front end (vanilla JS modules, hand-drawn SVG charts). `public/sw.js` is the service worker that shows notifications.
-- Amounts are stored as integer pennies. A claim moves through **pending → approved / declined → paid**. A payment groups one or more approved claims. Undoing a payment sets those claims back to approved.
-- Security: passwords are hashed with scrypt, sessions use HttpOnly cookies, login attempts are rate-limited, kids can only see their own claims, writes must be JSON, there is a strict Content-Security-Policy, and receipts are only served to the family.
+- **The API:** `src/app.js` is the API, built with [Hono](https://hono.dev). It uses Cloudflare's D1 database API throughout.
+  - On Cloudflare, `src/worker.js` runs it with a real D1 database and KV for photos.
+  - Locally, `server.js` runs it on Node with an SQLite file (`src/sqlite-d1.js`) and a photo folder.
+  - `src/schema.js` holds the database schema, which is applied automatically.
+- **Notifications:** `src/notify.js` sends Web Push notifications and works out reminder times. On Cloudflare a Cron Trigger runs it every 10 minutes; under Node, a timer does.
+  - Approval notifications are queued in the database and sent a few seconds later as one summary. This way "Approve all" doesn't send a burst.
+- **Front end:** `public/` is a dependency-free single-page app (vanilla JS modules, hand-drawn SVG charts).
+  - `public/sw.js` is the service worker that shows notifications.
+  - `public/ocr.js` and `public/receipt-parse.js` read receipts on the device.
+  - `public/kdf.js` stretches passwords before they're sent.
+- **Data:** amounts are stored as integer pennies. A claim moves through **pending → approved / declined → paid**. A payment groups one or more approved claims, and undoing a payment sets those claims back to approved.
+- **Security:**
+  - Passwords are stretched in the browser with PBKDF2 (300,000 rounds), and the server keeps only a SHA-256 hash of the result.
+  - Sessions use HttpOnly cookies, and login attempts are rate-limited.
+  - Kids can only see their own claims, and receipts are only served to the family.
+  - Writes must be JSON, and there's a strict Content-Security-Policy (`public/_headers` on Cloudflare).
 
 ## Not included (yet)
 

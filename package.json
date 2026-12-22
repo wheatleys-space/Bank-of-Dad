@@ -2,7 +2,7 @@
   "name": "bank-of-dad",
   "version": "1.0.0",
   "description": "Family expense claims: kids log what they spent, parents approve and pay them back.",
-  "main": "server.js",
+  "main": "src/worker.js",
   "private": true,
   "engines": {
     "node": ">=22.13"
@@ -10,14 +10,24 @@
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning server.js",
     "dev": "node --disable-warning=ExperimentalWarning --watch server.js",
+    "build": "node scripts/vendor.js",
     "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js",
     "demo": "node --disable-warning=ExperimentalWarning scripts/seed-demo.js && DATA_DIR=./data-demo node --disable-warning=ExperimentalWarning server.js",
-    "seed-demo": "node --disable-warning=ExperimentalWarning scripts/seed-demo.js"
+    "seed-demo": "node --disable-warning=ExperimentalWarning scripts/seed-demo.js",
+    "cf:dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "prestart": "node scripts/vendor.js",
+    "predemo": "node scripts/vendor.js"
   },
   "dependencies": {
+    "@hono/node-server": "^2.1.13",
     "@tesseract.js-data/eng": "^1.0.0",
-    "express": "^4.21.2",
+    "hono": "^5.0.5",
     "tesseract.js": "^7.0.0",
     "web-push": "^4.0.0"
-  }
+  },
+  "devDependencies": {
+    "wrangler": "^4.176.2"
+  },
+  "type": "module"
 }

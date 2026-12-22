@@ -1,56 +1,12 @@
-'use strict';
-// Reads a receipt photo on this server (no cloud service) and guesses the shop, total, date and category.
-const path = require('node:path');
-
-let workerPromise = null;
-let queue = Promise.resolve();
-
-function getWorker() {
-  if (!workerPromise) {
-    const { createWorker } = require('tesseract.js');
-    const langPath = path.join(path.dirname(require.resolve('@tesseract.js-data/eng/package.json')), '4.0.0_best_int');
-    workerPromise = createWorker('eng', 1, { langPath, gzip: true, cacheMethod: 'none' }).catch((err) => {
-      workerPromise = null;
-      throw err;
-    });
-  }
-  return workerPromise;
-}
-
-/** OCR an image buffer. Jobs run one at a time on a single shared worker. */
-function ocr(buffer, timeoutMs = 45_000) {
-  const job = queue.then(async () => {
-    const worker = await getWorker();
-    let timer;
-    const timeout = new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new Error('Reading the receipt took too long')), timeoutMs);
-    });
-    try {
-      const { data } = await Promise.race([worker.recognize(buffer), timeout]);
-      return data.text || '';
-    } finally {
-      clearTimeout(timer);
-    }
-  });
-  queue = job.catch(() => {});
-  return job;
-}
-
-async function shutdown() {
-  if (workerPromise) {
-    const w = await workerPromise.catch(() => null);
-    workerPromise = null;
-    await w?.terminate();
-  }
-}
-
+// Guesses the shop, total, date, category and currency from the text of a receipt.
+// Runs in the browser (after on-device OCR) and in the tests.
 // ---------------------------------------------------------------------------
 // Parsing
 // ---------------------------------------------------------------------------
 const MONEY_RE = /(?:[£$€¥₹₩฿₱]\s?)?(\d{1,4}(?:,\d{3})*[.,]\d{2})(?!\d)/g;
 const toNumber = (s) => Number(s.replace(/,(?=\d{3}\b)/g, '').replace(',', '.'));
 
-const TOTAL_RE = /\b(grand\s*total|total\s*(?:due|to\s*pay|paid|gbp|eur|usd)?|amount\s*(?:due|paid)|balance\s*(?:due)?|to\s*pay|you\s*paid|sale\s*total)\b/i;
+const TOTAL_RE = /\b(grand\s*total|total\s*(?:due|to\s*pay|paid|aud|nzd|gbp|eur|usd)?|amount\s*(?:due|paid)|balance\s*(?:due)?|to\s*pay|you\s*paid|sale\s*total)\b/i;
 const NOT_TOTAL_RE = /\b(sub\s*-?\s*total|savings?|discount|vat|tax|points|change|tendered|items?\s*sold|qty)\b/i;
 
 function findAmount(lines) {
@@ -145,7 +101,7 @@ function findCurrency(text) {
 }
 
 /** Turn raw OCR text into suggested claim fields. */
-function parseReceipt(text, opts = {}) {
+export function parseReceipt(text, opts = {}) {
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const merchant = findMerchant(lines);
   const { amount, sure } = findAmount(lines);
@@ -154,4 +110,3 @@ function parseReceipt(text, opts = {}) {
   return { merchant, amount, amount_sure: sure, date, category, currency: findCurrency(text) };
 }
 
-module.exports = { ocr, parseReceipt, shutdown };

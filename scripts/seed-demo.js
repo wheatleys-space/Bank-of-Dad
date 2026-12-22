@@ -1,20 +1,25 @@
-'use strict';
 // Fills a fresh Bank of Dad with a demo family so you can click around.
 // Usage: npm run demo   (uses DATA_DIR, default ./data-demo)
-const path = require('node:path');
-const fs = require('node:fs');
-const { createApp } = require('../src/app');
+//    or: SEED_URL=http://localhost:8787 node scripts/seed-demo.js   (fills a running copy, e.g. `wrangler dev`)
+import path from 'node:path';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { createNodeApp } from '../server.js';
+import { deriveKey, newCredential } from '../public/kdf.js';
 
-const dataDir = process.env.DATA_DIR || path.join(__dirname, '..', 'data-demo');
-fs.rmSync(dataDir, { recursive: true, force: true });
-const app = createApp({ dbFile: path.join(dataDir, 'bank-of-dad.db'), dataDir });
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const dataDir = path.resolve(process.env.DATA_DIR || path.join(root, 'data-demo'));
+const remote = process.env.SEED_URL?.replace(/\/$/, '');
+let local = null;
+if (!remote) {
+  fs.rmSync(dataDir, { recursive: true, force: true });
+  local = createNodeApp({ dataDir, pushSender: async () => {}, log: { warn() {}, error: console.error } });
+}
 
 (async () => {
-  const server = app.listen(0);
-  const base = `http://127.0.0.1:${server.address().port}`;
   const jar = {};
   const call = async (who, method, url, body) => {
-    const r = await fetch(base + url, {
+    const r = await (remote ? fetch.bind(null, remote + url) : local.app.request.bind(local.app, `http://localhost${url}`))({
       method, headers: { 'content-type': 'application/json', ...(jar[who] ? { cookie: jar[who] } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
@@ -24,11 +29,18 @@ const app = createApp({ dbFile: path.join(dataDir, 'bank-of-dad.db'), dataDir })
     if (!r.ok) throw new Error(`${url}: ${data.error}`);
     return data;
   };
-  await call('dad', 'POST', '/api/setup', { familyName: 'The Demo Family', name: 'Dad', username: 'dad', password: 'password123', currency: 'AUD' });
+  const login = async (username, password) => {
+    const { salt, iterations } = await call(username, 'POST', '/api/login/salt', { username });
+    await call(username, 'POST', '/api/login', { username, key: await deriveKey(password, salt, iterations) });
+  };
+  await call('dad', 'POST', '/api/setup', {
+    familyName: 'The Demo Family', name: 'Dad', username: 'dad', currency: 'AUD', timeZone: 'Australia/Sydney',
+    password: await newCredential('password123'),
+  });
   const kids = [['Amy', 'amy', '1111'], ['Ben', 'ben', '2222'], ['Cleo', 'cleo', '3333']];
   for (const [name, username, pw] of kids) {
-    await call('dad', 'POST', '/api/members', { role: 'child', name, username, password: pw });
-    await call(username, 'POST', '/api/login', { username, password: pw });
+    await call('dad', 'POST', '/api/members', { role: 'child', name, username, password: await newCredential(pw) });
+    await login(username, pw);
   }
   const items = {
     'Food & snacks': ['Lunch with friends', 'Meal deal', 'Smoothie', 'Pizza night', 'Snacks for trip'],
@@ -72,7 +84,7 @@ const app = createApp({ dbFile: path.join(dataDir, 'bank-of-dad.db'), dataDir })
   for (const [childId, ids] of Object.entries(byKid)) {
     await call('dad', 'POST', '/api/payments', { child_id: Number(childId), expense_ids: ids, method: 'Bank transfer', reference: 'Monthly refund' });
   }
-  server.close();
-  console.log(`Demo data written to ${dataDir}`);
+  local?.db.close();
+  console.log(`Demo data written to ${remote || dataDir}`);
   console.log('Log in as dad / password123, or amy / 1111, ben / 2222, cleo / 3333');
 })().catch((e) => { console.error(e); process.exit(1); });

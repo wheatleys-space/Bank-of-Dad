@@ -1,51 +1,35 @@
-'use strict';
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const { createApp } = require('../src/app');
-
-function client(base) {
-  let cookie = '';
-  async function call(method, url, body) {
-    const res = await fetch(base + url, {
-      method,
-      headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...(cookie ? { cookie } : {}) },
-      body: body ? JSON.stringify(body) : undefined,
-    });
-    const set = res.headers.get('set-cookie');
-    if (set) cookie = set.split(';')[0];
-    const type = res.headers.get('content-type') || '';
-    return { status: res.status, body: type.includes('json') ? await res.json() : await res.text() };
-  }
-  return {
-    get: (u) => call('GET', u), post: (u, b) => call('POST', u, b ?? {}),
-    patch: (u, b) => call('PATCH', u, b), del: (u) => call('DELETE', u),
-  };
-}
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { makeApp, client } from './helpers.js';
+import { newCredential } from '../public/kdf.js';
 
 test('full claim → approve → pay → analytics flow', async (t) => {
-  const app = createApp({ dbFile: ':memory:' });
-  const server = app.listen(0);
-  t.after(() => server.close());
-  const base = `http://127.0.0.1:${server.address().port}`;
-  const dad = client(base);
-  const kid = client(base);
-  const other = client(base);
+  const { app } = makeApp(t);
+  const dad = client(app);
+  const kid = client(app);
+  const other = client(app);
 
   assert.equal((await dad.get('/api/status')).body.needsSetup, true);
-  let r = await dad.post('/api/setup', { familyName: 'The Smiths', name: 'Dad', username: 'dad', password: 'supersecret' });
+  let r = await dad.setup({ familyName: 'The Smiths', name: 'Dad', username: 'dad', password: 'supersecret', timeZone: 'Australia/Sydney' });
   assert.equal(r.status, 201);
   assert.equal(r.body.me.role, 'parent');
-  assert.equal((await other.post('/api/setup', { familyName: 'X', name: 'X', username: 'x', password: 'supersecret' })).status, 409);
+  assert.equal((await other.setup({ familyName: 'X', name: 'X', username: 'x', password: 'supersecret' })).status, 409);
 
-  r = await dad.post('/api/members', { role: 'child', name: 'Amy', username: 'amy', password: '1234' });
+  r = await dad.addMember({ role: 'child', name: 'Amy', username: 'amy', password: '1234' });
   assert.equal(r.status, 201);
   const amyId = r.body.id;
-  r = await dad.post('/api/members', { role: 'child', name: 'Ben', username: 'ben', password: '5678' });
+  r = await dad.addMember({ role: 'child', name: 'Ben', username: 'ben', password: '5678' });
   const benId = r.body.id;
 
-  assert.equal((await kid.post('/api/login', { username: 'amy', password: 'nope' })).status, 401);
-  assert.equal((await kid.post('/api/login', { username: 'AMY', password: '1234' })).status, 200);
-  assert.equal((await kid.post('/api/members', { role: 'child', name: 'Z', username: 'z', password: '1234' })).status, 403);
+  assert.equal((await kid.login('amy', 'nope')).status, 401);
+  assert.equal((await kid.post('/api/login', { username: 'amy', password: '1234' })).status, 401, 'plain passwords are not accepted');
+  assert.equal((await kid.login('AMY', '1234')).status, 200);
+  assert.equal((await kid.addMember({ role: 'child', name: 'Z', username: 'z', password: '1234' })).status, 403);
+  // The salt lookup doesn't reveal which usernames exist
+  const real = (await other.post('/api/login/salt', { username: 'amy' })).body;
+  const fake = (await other.post('/api/login/salt', { username: 'nobody' })).body;
+  assert.equal(real.salt.length, fake.salt.length);
+  assert.deepEqual(fake, (await other.post('/api/login/salt', { username: 'NOBODY' })).body, 'decoy salts are stable');
 
   // Kid logs claims (one with a receipt)
   const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
@@ -120,6 +104,50 @@ test('full claim → approve → pay → analytics flow', async (t) => {
   assert.equal((await dad.patch('/api/members/1', { active: false })).status, 400);
 
   // Non-JSON writes are refused
-  const res = await fetch(`${base}/api/logout`, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: 'x' });
-  assert.equal(res.status, 415);
+  assert.equal((await dad.call('POST', '/api/logout', undefined, { 'content-type': 'text/plain' })).status, 415);
+
+  // Security headers on API and static responses
+  const st = await dad.get('/api/status');
+  assert.match(st.headers.get('content-security-policy'), /script-src 'self'/);
+  const page = await dad.get('/');
+  assert.equal(page.status, 200);
+  assert.match(page.body, /<title>/);
+  assert.match(page.headers.get('content-security-policy'), /frame-ancestors 'none'/);
+  assert.equal((await dad.get('/api/nope')).status, 404);
+});
+
+test('login rate limit, password change and deactivation', async (t) => {
+  const { app } = makeApp(t);
+  const dad = client(app);
+  await dad.setup({ familyName: 'F', name: 'Dad', username: 'dad', password: 'supersecret' });
+  const kidId = (await dad.addMember({ role: 'child', name: 'Amy', username: 'amy', password: '1111' })).body.id;
+  const kid = client(app);
+  for (let i = 0; i < 10; i++) assert.equal((await kid.post('/api/login', { username: 'amy', key: 'A'.repeat(43) })).status, 401);
+  assert.equal((await kid.login('amy', '1111')).status, 429, 'blocked after 10 wrong tries');
+  const kid2 = client(app);
+  const fromElsewhere = await kid2.call('POST', '/api/login/salt', { username: 'amy' }, { 'cf-connecting-ip': '203.0.113.9' });
+  assert.equal(fromElsewhere.status, 200);
+
+  // Parent resets the PIN; old sessions end
+  assert.equal((await dad.patch(`/api/members/${kidId}`, { password: await newCredential('2222') })).status, 200);
+  const kid3 = client(app);
+  assert.equal((await kid3.call('POST', '/api/login', undefined)).status, 401);
+  const s = (await kid3.call('POST', '/api/login/salt', { username: 'amy' }, { 'cf-connecting-ip': '198.51.100.7' })).body;
+  const { deriveKey } = await import('../public/kdf.js');
+  const ok = await kid3.call('POST', '/api/login', { username: 'amy', key: await deriveKey('2222', s.salt) }, { 'cf-connecting-ip': '198.51.100.7' });
+  assert.equal(ok.status, 200);
+
+  // Changing your own password needs the current one
+  const cur = (await dad.post('/api/login/salt', { username: 'dad' })).body;
+  const curKey = await deriveKey('supersecret', cur.salt);
+  assert.equal((await dad.post('/api/me/password', { current: 'B'.repeat(43), password: await newCredential('anothersecret') })).status, 400);
+  assert.equal((await dad.post('/api/me/password', { current: curKey, password: await newCredential('anothersecret') })).status, 200);
+  assert.equal((await client(app).login('dad', 'anothersecret')).status, 200);
+});
+
+test('Cloudflare static headers match the app\'s security headers', async () => {
+  const fs = await import('node:fs');
+  const { SECURITY_HEADERS } = await import('../src/app.js');
+  const file = fs.readFileSync(new URL('../public/_headers', import.meta.url), 'utf8');
+  for (const [k, v] of Object.entries(SECURITY_HEADERS)) assert.ok(file.includes(`  ${k}: ${v}\n`), `${k} missing or different in public/_headers`);
 });

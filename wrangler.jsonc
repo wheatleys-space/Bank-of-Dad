@@ -1,0 +1,25 @@
+// Cloudflare Workers configuration for Bank of Dad.
+// On the first `wrangler deploy`, Cloudflare creates the D1 database and the KV namespace for you
+// (no IDs needed here). See SETUP.md.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "bank-of-dad",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "build": { "command": "node scripts/vendor.js" },
+  "assets": {
+    "directory": "public",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  // Family data: claims, payments, logins.
+  "d1_databases": [{ "binding": "DB", "database_name": "bank-of-dad" }],
+  // Receipt photos.
+  "kv_namespaces": [{ "binding": "RECEIPTS" }],
+  // Balance reminders and tidy-up. Times are in UTC; each family's reminder hour follows its own time zone.
+  "triggers": { "crons": ["*/10 * * * *"] },
+  "observability": { "enabled": true },
+  // Keep variables and secrets set in the Cloudflare dashboard (VAPID_SUBJECT, SETUP_CODE…) when deploying.
+  "keep_vars": true
+}

@@ -1,4 +1,5 @@
 import { columnChart, barChart, swatch } from './charts.js';
+import { deriveKey, newCredential } from './kdf.js';
 
 // ---------------------------------------------------------------------------
 // Tiny helpers
@@ -45,16 +46,21 @@ function money(v, compact = false, currency = homeCurrency()) {
   if (compact) Object.assign(opts, { maximumFractionDigits: v >= 100 || v === 0 ? 0 : 2, minimumFractionDigits: 0 });
   return new Intl.NumberFormat(undefined, opts).format(v);
 }
-/** Format in a specific currency; a bare "$" is ambiguous (AUD? USD?), so those show their code instead. */
+/**
+ * Format in a specific currency with its own sign (€, £, ¥…). A "$" is ambiguous (AUD? USD? NZD?),
+ * so a foreign dollar currency shows its code instead ("USD 12.00").
+ */
+const displayFor = (currency) => {
+  if (currency === homeCurrency()) return 'symbol';
+  const sym = new Intl.NumberFormat(undefined, { style: 'currency', currency, currencyDisplay: 'narrowSymbol' })
+    .formatToParts(0).find((p) => p.type === 'currency')?.value || '';
+  return sym.includes('$') || /^[A-Z]{3}$/.test(sym) ? 'code' : 'narrowSymbol';
+};
 function inCurrency(v, currency) {
-  const nf = new Intl.NumberFormat(undefined, { style: 'currency', currency });
-  const sym = nf.formatToParts(0).find((p) => p.type === 'currency')?.value;
-  return sym === '$' && currency !== homeCurrency()
-    ? new Intl.NumberFormat(undefined, { style: 'currency', currency, currencyDisplay: 'code' }).format(v)
-    : nf.format(v);
+  return new Intl.NumberFormat(undefined, { style: 'currency', currency, currencyDisplay: displayFor(currency) }).format(v);
 }
 const currencySymbol = (currency = homeCurrency()) => {
-  const parts = new Intl.NumberFormat(undefined, { style: 'currency', currency }).formatToParts(0);
+  const parts = new Intl.NumberFormat(undefined, { style: 'currency', currency, currencyDisplay: displayFor(currency) }).formatToParts(0);
   return parts.find((p) => p.type === 'currency')?.value || currency;
 };
 const currencyDecimals = (currency) => new Intl.NumberFormat(undefined, { style: 'currency', currency }).resolvedOptions().maximumFractionDigits;
@@ -100,6 +106,19 @@ function toast(msg, kind = '') {
   setTimeout(() => t.remove(), kind === 'error' ? 5000 : 2800);
 }
 const fail = (err) => toast(err.message || String(err), 'error');
+
+// Passwords are stretched here in the browser (see kdf.js); only the stretched key goes to the server.
+const MIN_PASSWORD = { parent: 8, child: 4 };
+function checkPassword(pw, role) {
+  const min = MIN_PASSWORD[role] || 8;
+  if (String(pw || '').length < min) throw new Error(`Password must be at least ${min} characters${role === 'child' ? ' (a 4-digit PIN is fine)' : ''}`);
+  if (String(pw).length > 200) throw new Error('Password is too long');
+}
+async function loginKey(username, password) {
+  const { salt, iterations } = await POST('/api/login/salt', { username });
+  return deriveKey(password, salt, iterations);
+}
+const browserTimeZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Australia/Sydney'; } catch { return 'Australia/Sydney'; } };
 
 /** Disable a button while an async action runs. */
 async function busy(btn, fn) {
@@ -371,7 +390,8 @@ async function viewLogin() {
     const f = new FormData(e.target);
     await busy(e.submitter, async () => {
       try {
-        await POST('/api/login', { username: f.get('username'), password: f.get('password') });
+        const user = String(f.get('username') || '').trim();
+        await POST('/api/login', { username: user, key: await loginKey(user, f.get('password')) });
         await loadMe();
         syncPush();
         go('/');
@@ -393,6 +413,8 @@ async function viewSetup() {
       <div class="field"><label for="nm">Your name</label><input id="nm" name="name" placeholder="Dad" required></div>
       <div class="field"><label for="un">Username</label><input id="un" name="username" autocapitalize="none" autocomplete="username" required></div>
       <div class="field"><label for="pw">Password</label><input id="pw" name="password" type="password" autocomplete="new-password" required><div class="hint">At least 8 characters.</div></div>
+      ${st.setupCodeRequired ? html`<div class="field"><label for="code">Setup code</label><input id="code" name="setupCode" autocomplete="off" required>
+        <div class="hint">The SETUP_CODE you saved in Cloudflare.</div></div>` : ''}
       <p class="error-text" id="err"></p>
       <button class="btn primary block big">Create our bank</button>
     </form>`);
@@ -401,7 +423,8 @@ async function viewSetup() {
     const body = Object.fromEntries(new FormData(e.target));
     await busy(e.submitter, async () => {
       try {
-        await POST('/api/setup', body);
+        checkPassword(body.password, 'parent');
+        await POST('/api/setup', { ...body, timeZone: browserTimeZone(), password: await newCredential(body.password) });
         await loadMe();
         toast('Your bank is open! Now add your kids.');
         go('/family');
@@ -663,6 +686,7 @@ async function viewClaimForm(id) {
     form.classList.toggle('hidden', mode === 'photo' && !scanned);
     $('#rcpt-field').classList.toggle('hidden', mode === 'photo' && scanned);
     if (mode === 'type') { showPreview(receipt || null); $('#desc').focus(); }
+    if (mode === 'photo' && !scanned) import('./ocr.js').then((m) => m.warmUp()).catch(() => {});
   }
   $$('[data-mode]').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
 
@@ -689,10 +713,18 @@ async function viewClaimForm(id) {
     ['#desc-hint', '#amt-hint', '#date-hint'].forEach((h) => { $(h).textContent = ''; });
     let found = null;
     try {
-      found = await POST('/api/receipts/scan', { image: dataUrl });
+      const { scanReceipt } = await import('./ocr.js');
+      found = await scanReceipt(dataUrl, {
+        monthFirst: homeCurrency() === 'USD',
+        onProgress: (m) => {
+          if (m.status === 'recognizing text') status.textContent = `🔎 Reading your receipt… ${Math.round(m.progress * 100)}%`;
+          else if (/loading|initiali/.test(m.status || '')) status.textContent = '🔎 Getting the receipt reader ready (only slow the first time)…';
+        },
+      });
     } catch (err) {
+      console.warn('Receipt reading failed', err);
       status.className = 'scan-status warn';
-      status.textContent = `${err.message.includes('switched off') ? 'Receipt reading is switched off.' : "We couldn't read that one."} Your photo is attached. Just fill in the details below.`;
+      status.textContent = "We couldn't read that one. Your photo is attached. Just fill in the details below.";
     }
     if (found) {
       const got = [];
@@ -1080,6 +1112,8 @@ async function viewFamily() {
           <div class="field"><label for="fam-cur">Home currency</label><select id="fam-cur" name="currency" ${raw(fam.has_claims ? 'disabled' : '')}>${state.currencies.map((c) => currencyOption(c, fam.currency))}</select>
             <div class="hint">${fam.has_claims ? 'Locked now there are claims, because all balances are kept in it. Kids can still claim in any currency; it’s converted automatically.'
               : 'Balances and payments are kept in this. Claims can be made in any currency.'}</div></div>
+          <div class="field"><label for="fam-tz">Time zone</label><select id="fam-tz" name="time_zone">${timeZoneOptions(fam.time_zone)}</select>
+            <div class="hint">Used for reminder times and for what counts as “today”.</div></div>
           <button class="btn primary">Save</button></form></section>
       <section class="card"><h2>🔔 Balance reminders</h2>
         <p class="small muted">A push notification about money still owed and claims waiting for review. It only goes out if something is outstanding. Parents and kids can each switch reminders off on their own account page.</p>
@@ -1127,11 +1161,18 @@ async function viewFamily() {
     e.preventDefault();
     await busy(e.submitter, async () => {
       const r = await PATCH('/api/family', Object.fromEntries(new FormData(e.target)));
-      state.me.family = { name: r.name, currency: r.currency };
+      state.me.family = { name: r.name, currency: r.currency, time_zone: r.time_zone };
       toast('Saved');
       render();
     });
   });
+}
+
+function timeZoneOptions(current) {
+  let zones;
+  try { zones = Intl.supportedValuesOf('timeZone'); } catch { zones = []; }
+  if (!zones.includes(current)) zones = [current, ...zones];
+  return zones.map((z) => html`<option value="${z}" ${raw(z === current ? 'selected' : '')}>${z.replace(/_/g, ' ')}</option>`);
 }
 
 function memberForm(m) {
@@ -1152,11 +1193,14 @@ function memberForm(m) {
     e.preventDefault();
     const f = new FormData(e.target);
     const body = { name: f.get('name'), username: f.get('username') };
-    if (f.get('password')) body.password = f.get('password');
     if (!isNew && m.id !== state.me.id) body.active = f.get('active') === 'on';
     await busy(e.submitter, async () => {
       try {
-        if (isNew) await POST('/api/members', { ...body, role: m.role, password: f.get('password') });
+        if (isNew || f.get('password')) {
+          checkPassword(f.get('password'), m.role);
+          body.password = await newCredential(f.get('password'));
+        }
+        if (isNew) await POST('/api/members', { ...body, role: m.role });
         else await PATCH(`/api/members/${m.id}`, body);
         modalRef.close();
         toast(isNew ? `${body.name} added` : 'Saved');
@@ -1184,7 +1228,12 @@ async function viewAccount() {
     e.preventDefault();
     await busy(e.submitter, async () => {
       try {
-        await POST('/api/me/password', Object.fromEntries(new FormData(e.target)));
+        const f = new FormData(e.target);
+        checkPassword(f.get('password'), state.me.role);
+        await POST('/api/me/password', {
+          current: await loginKey(state.me.username, f.get('current')),
+          password: await newCredential(f.get('password')),
+        });
         toast('Changed');
         e.target.reset();
         $('#err').textContent = '';

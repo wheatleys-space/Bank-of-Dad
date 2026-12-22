@@ -1,29 +1,12 @@
-'use strict';
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const { createApp } = require('../src/app');
-
-function client(base) {
-  let cookie = '';
-  return async (method, url, body) => {
-    const res = await fetch(base + url, {
-      method, body: body ? JSON.stringify(body) : undefined,
-      headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...(cookie ? { cookie } : {}) },
-    });
-    const set = res.headers.get('set-cookie');
-    if (set) cookie = set.split(';')[0];
-    const type = res.headers.get('content-type') || '';
-    return { status: res.status, body: type.includes('json') ? await res.json() : await res.text() };
-  };
-}
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { makeApp, client as makeClient } from './helpers.js';
 
 test('AUD home currency, foreign claims converted at the day\'s rate, last currency remembered', async (t) => {
   const calls = [];
   let down = false;
   const RATES = { EUR: 1.65, JPY: 0.0105, GBP: 1.95 };
-  const app = createApp({
-    dbFile: ':memory:', log: { warn() {}, error() {} },
-    pushSender: async () => {},
+  const inst = makeApp(t, {
     fxFetcher: async (from, to, date) => {
       calls.push(`${from}>${to}@${date}`);
       if (down) throw new Error('offline');
@@ -31,19 +14,18 @@ test('AUD home currency, foreign claims converted at the day\'s rate, last curre
       return { rate: RATES[from], date: date === '2026-12-13' ? '2026-12-11' : date };
     },
   });
-  const server = app.listen(0);
-  t.after(async () => { server.close(); await app.locals.close(); });
-  const base = `http://127.0.0.1:${server.address().port}`;
-  const dad = client(base);
-  const kid = client(base);
+  const dadC = makeClient(inst.app);
+  const kidC = makeClient(inst.app);
+  const dad = (m, u, b) => dadC.call(m, u, b);
+  const kid = (m, u, b) => kidC.call(m, u, b);
 
   const status = (await dad('GET', '/api/status')).body;
   assert.equal(status.defaultCurrency, 'AUD');
   assert.ok(status.currencies.includes('EUR') && status.currencies.includes('JPY'));
-  const setup = await dad('POST', '/api/setup', { familyName: 'Fam', name: 'Dad', username: 'dad', password: 'supersecret' });
+  const setup = await dadC.setup({ familyName: 'Fam', name: 'Dad', username: 'dad', password: 'supersecret' });
   assert.equal(setup.body.me.family.currency, 'AUD', 'AUD is the starting currency');
-  const kidId = (await dad('POST', '/api/members', { role: 'child', name: 'Amy', username: 'amy', password: '1111' })).body.id;
-  await kid('POST', '/api/login', { username: 'amy', password: '1111' });
+  const kidId = (await dadC.addMember({ role: 'child', name: 'Amy', username: 'amy', password: '1111' })).body.id;
+  await kidC.login('amy', '1111');
   assert.equal((await kid('GET', '/api/me')).body.me.last_currency, 'AUD');
 
   // Home-currency claim: no conversion, no rate lookup
@@ -122,12 +104,9 @@ test('AUD home currency, foreign claims converted at the day\'s rate, last curre
 });
 
 test('home currency can still be changed before any claims exist', async (t) => {
-  const app = createApp({ dbFile: ':memory:', pushSender: async () => {} });
-  const server = app.listen(0);
-  t.after(async () => { server.close(); await app.locals.close(); });
-  const dad = client(`http://127.0.0.1:${server.address().port}`);
-  await dad('POST', '/api/setup', { familyName: 'Fam', name: 'Dad', username: 'dad', password: 'supersecret' });
-  const r = await dad('PATCH', '/api/family', { currency: 'NZD' });
+  const dad = makeClient(makeApp(t).app);
+  await dad.setup({ familyName: 'Fam', name: 'Dad', username: 'dad', password: 'supersecret' });
+  const r = await dad.patch('/api/family', { currency: 'NZD' });
   assert.equal(r.status, 200);
   assert.equal(r.body.currency, 'NZD');
 });
