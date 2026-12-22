@@ -71,10 +71,8 @@ p { margin: 0 0 .75rem; }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 
 /* ---------- header & nav ---------- */
-.topbar {
-  background: var(--brand); color: var(--brand-ink);
-  position: sticky; top: 0; z-index: 20;
-}
+#chrome { position: sticky; top: 0; z-index: 20; }
+.topbar { background: var(--brand); color: var(--brand-ink); }
 .topbar-inner {
   max-width: 1100px; margin: 0 auto; padding: .6rem 1rem;
   display: flex; align-items: center; gap: 1rem;
@@ -87,14 +85,24 @@ p { margin: 0 0 .75rem; }
 .who .btn { background: rgba(255,255,255,.14); color: #fff; border-color: transparent; }
 .who .btn:hover { background: rgba(255,255,255,.24); }
 
-.tabs { background: var(--brand); border-top: 1px solid rgba(255,255,255,.12); }
-.tabs-inner { max-width: 1100px; margin: 0 auto; display: flex; gap: .25rem; padding: 0 .5rem; overflow-x: auto; scrollbar-width: none; }
+.tabs { background: var(--brand); border-top: 1px solid rgba(255,255,255,.12); box-shadow: 0 2px 6px rgba(0,0,0,.12); }
+/* Every menu button is always visible: equal-width buttons that share the row, no sideways scrolling. */
+.tabs-inner { max-width: 1100px; margin: 0 auto; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: .4rem; padding: .45rem .5rem .55rem; }
 .tabs a {
-  color: rgba(255,255,255,.82); text-decoration: none; padding: .65rem .85rem; white-space: nowrap;
-  border-bottom: 3px solid transparent; font-weight: 600; font-size: .95rem; display: flex; align-items: center; gap: .4rem;
+  color: #fff; text-decoration: none; padding: .5rem .6rem; border-radius: 10px;
+  background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.16);
+  font-weight: 600; font-size: .92rem; display: flex; align-items: center; justify-content: center; gap: .4rem;
+  position: relative; min-width: 0; text-align: center; line-height: 1.15;
 }
-.tabs a:hover { color: #fff; }
-.tabs a[aria-current="page"] { color: #fff; border-bottom-color: var(--gold); }
+.tabs a:hover { background: rgba(255,255,255,.18); }
+.tabs a[aria-current="page"] { background: #fff; color: var(--brand); border-color: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.2); }
+.tabs a .ico { font-size: 1.1rem; line-height: 1; }
+@media (max-width: 720px) {
+  .tabs-inner { gap: .3rem; padding: .35rem .35rem .45rem; }
+  .tabs a { flex-direction: column; justify-content: flex-start; gap: .15rem; padding: .4rem .15rem; font-size: .7rem; }
+  .tabs a .ico { font-size: 1.25rem; }
+  .tabs a .badge { position: absolute; top: .15rem; right: .2rem; font-size: .65rem; min-width: 1.1rem; padding: 0 .3rem; }
+}
 .badge { background: var(--gold); color: #1b1b1b; border-radius: 999px; font-size: .75rem; padding: 0 .45rem; font-weight: 800; min-width: 1.3rem; text-align: center; }
 
 main { max-width: 1100px; margin: 0 auto; padding: 1.25rem 1rem 4rem; }

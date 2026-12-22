@@ -342,7 +342,7 @@ async function renderChrome(path) {
   await refreshMeta().catch(() => {});
   const me = state.me;
   const tabs = me.role === 'parent'
-    ? [['/review', '📥', 'To review', state.pendingCount], ['/pay', '💷', 'Pay up'], ['/claims', '🧾', 'All claims'],
+    ? [['/review', '📥', 'To review', state.pendingCount], ['/pay', '💸', 'Pay up'], ['/claims', '🧾', 'All claims'],
       ['/payments', '📒', 'Payments'], ['/insights', '📊', 'Insights'], ['/family', '👨‍👩‍👧', 'Family']]
     : [['/home', '🧾', 'My claims'], ['/new', '➕', 'New claim'], ['/payments', '📒', 'Payments'], ['/insights', '📊', 'My spending']];
   chrome.innerHTML = html`
@@ -354,7 +354,7 @@ async function renderChrome(path) {
     </div></header>
     <nav class="tabs" aria-label="Main"><div class="tabs-inner">
       ${tabs.map(([href, icon, label, count]) => html`<a href="#${href}" ${raw(path.startsWith(href) && !(href === '/claims' && path.endsWith('/edit')) ? 'aria-current="page"' : '')}>
-        <span aria-hidden="true">${icon}</span>${label}${count ? html`<span class="badge" aria-label="${count} waiting">${count}</span>` : ''}</a>`)}
+        <span class="ico" aria-hidden="true">${icon}</span><span class="lbl">${label}</span>${count ? html`<span class="badge" aria-label="${count} waiting">${count}</span>` : ''}</a>`)}
     </div></nav>`.s;
   $('[data-logout]', chrome).addEventListener('click', async () => {
     const sub = await pushSubscription().catch(() => null);
