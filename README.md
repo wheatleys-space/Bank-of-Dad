@@ -1,9 +1,9 @@
-# 🏦 Bank of Dad
+# Bank of Dad
 
 A small family web app for expense claims. It runs on **Cloudflare Workers** (free plan). **To put it online, follow [SETUP.md](SETUP.md).** It can also run on your own computer with Node.
 
 - **Kids** log what they've spent and want paying back, in one of two ways:
-  - **📷 Snap the receipt:** take a photo and the app reads the shop, total, date and category from it. The kid checks the details and sends.
+  - **Snap the receipt:** take a photo and the app reads the shop, total, date and category from it. The kid checks the details and sends.
   - **⌨️ Type it in:** fill in what it was, how much, a category and the date (a photo is optional).
 
   They can see what's waiting, approved, paid or declined, and how much they're owed.
@@ -31,7 +31,7 @@ The first visit asks you to set up your family and the first parent account. The
 npm run demo         # seeds ./data-demo and starts the server
 ```
 
-Log in as `dad` / `password123`, or as a kid: `amy` / `1111`, `ben` / `2222`, `cleo` / `3333`.
+Log in as `dad` / `password123` (Dave), `mel` / `password123` (Mel, who runs the shopping list), or as a kid: `lana` / `1111`, `izzy` / `2222`, `sam` / `3333`.
 
 ### Tests
 
@@ -41,26 +41,28 @@ npm test
 
 ## Getting around
 
-The menu sits at the bottom of the screen: **💰 Expenses**, **🚕 Taxi**, **🏖️ Cabana**, **🛒 Shop**, and **👨‍👩‍👧 Family** for parents. Inside Expenses, a row of buttons at the top switches between its pages (To review, Pay up, All claims, Payments, Insights for parents; My claims, New claim, Payments, My spending for kids). The Expenses button remembers which of those you were last on. Badges show what's waiting for you.
+Everyone starts on **Home**: a greeting with the family's animal avatars, tiles for what needs attention (claims to approve, the shopping list, what's owed, booking requests), recent activity and quick actions. The menu sits at the bottom of the screen: **Home**, **Expenses**, **Taxi**, **Cabana**, **Shop**, and **Family** for parents. Inside Expenses, a row of buttons at the top switches between its pages (To review, Pay up, All claims, Payments, Stats for parents; My claims, New claim, Payments, My spending for kids). Badges show what's waiting for you.
+
+**Avatars.** Everyone has an animal. Mel starts as a giraffe, Dave an elephant, Lana a koala and Izzy a rabbit; anyone else gets a fox, panda, lion or bear. Change your own on your account page (tap your avatar, top right), or anyone's on the Family page by tapping their avatar.
 
 ## Dad's Taxi and the Cabana
 
-- **🚕 Dad's Taxi.** A kid asks for a lift **ASAP** or for a chosen day and time, with from, to, an optional return trip and notes. Parents get a notification and **Confirm** or **Decline** it, with an optional message, and the kid is told the answer. Kids can cancel their own requests, and parents can cancel a confirmed lift. A lift a parent books for a kid is confirmed straight away. The menu button shows how many requests are waiting.
-- **🏖️ The Cabana.** Booked by the night, first come, first served: check in at 6pm, check out at 8am the morning after the last night (both times can be changed on the Family page). Everyone sees the same calendar, colour-coded by person, where each square is a night. Overlapping nights are refused with a message saying who has it; someone can still check in on the evening another person checks out. Kids can cancel their own bookings; parents can cancel any booking and can book it for anyone. Parents are notified of new bookings and cancellations, and whoever a booking is for is told if someone else changes it.
-- **😴 Late checkout.** When booking, or later from the booking, a kid can ask to leave later, any time up to an hour before the next check-in (5pm by default). Parents get a notification and **Allow** it or say **No**, with an optional message, and the kid is told. Until it's allowed, check-out stays at 8am. A parent's own late checkout is approved straight away. Waiting requests are counted on the Book button.
+- **Dad's Taxi.** A kid asks for a lift **ASAP** or for a chosen day and time, with from, to, an optional return trip and notes. Parents get a notification and **Confirm** or **Decline** it, with an optional message, and the kid is told the answer. Kids can cancel their own requests, and parents can cancel a confirmed lift. A lift a parent books for a kid is confirmed straight away. The menu button shows how many requests are waiting.
+- **The Cabana.** Booked by the night, first come, first served: check in at 6pm, check out at 8am the morning after the last night (both times can be changed on the Family page). Everyone sees the same calendar, colour-coded by person, where each square is a night. Overlapping nights are refused with a message saying who has it; someone can still check in on the evening another person checks out. Kids can cancel their own bookings; parents can cancel any booking and can book it for anyone. Parents are notified of new bookings and cancellations, and whoever a booking is for is told if someone else changes it.
+- **Late checkout.** When booking, or later from the booking, a kid can ask to leave later, any time up to an hour before the next check-in (5pm by default). Parents get a notification and **Allow** it or say **No**, with an optional message, and the kid is told. Until it's allowed, check-out stays at 8am. A parent's own late checkout is approved straight away. Waiting requests are counted on the Book button.
 
-**📅 In your phone's calendar.** The Taxi and Cabana pages have an **Add to iPhone Calendar** button. It subscribes your phone's Calendar app to a private feed of the lifts and Cabana stays, which updates by itself (iPhone checks about every hour). Kids get their own lifts plus everyone's Cabana stays; parents get everything. Waiting lift requests show as tentative. The same link works in Google Calendar (Other calendars → From URL). Each person's link is private, and can be replaced from the same place if it's shared by mistake.
+**In your phone's calendar.** The Taxi and Cabana pages have an **Add to iPhone Calendar** button. It subscribes your phone's Calendar app to a private feed of the lifts and Cabana stays, which updates by itself (iPhone checks about every hour). Kids get their own lifts plus everyone's Cabana stays; parents get everything. Waiting lift requests show as tentative. The same link works in Google Calendar (Other calendars → From URL). Each person's link is private, and can be replaced from the same place if it's shared by mistake.
 
-Booking notifications can be switched off on the ⚙️ account page like the others.
+Booking notifications can be switched off on the account page like the others.
 
 ## Mum's Shopping List
 
-The **🛒 Shop** button opens one shared shopping list for the whole family.
+The **Shop** button opens one shared shopping list for the whole family.
 
 - Anyone (kids and parents) can add an item, with an optional quantity and note. Items already on the list can't be added twice.
 - **Mel decides** what goes on. Items from everyone else wait under "Waiting for Mel", and Mel gets a notification. Mel taps **Add to list** or **Not this time** (with an optional message), and whoever added the item is told. Mel can change her mind about a declined item. Items Mel adds herself go straight on.
-- **🗓️ Next shop dates.** Mel sets an **order-by** date and a **delivery** date at the top of the list, and everyone gets a notification ("Next shop: delivery Sat 26 Dec · Add anything you need by Thu 24 Dec"). After the order-by date the page says the order has been placed, and items put on the list from then on are tagged **Next order**.
-- **📦 Delivered.** Once the delivery date has passed, everything that was on the list by the order-by date moves into a **Delivered** section, and Mel is asked for the next shop's dates. Items added after the order-by date stay on the list for the next order. Delivered items can be added again, drop off after two weeks, and parents can **Clear delivered** sooner.
+- **Next delivery.** Mel taps the day the shopping is coming on a small calendar at the top of the list, picks the time, and saves. Everyone sees "Shopping arrives Thursday 26 December, 10:30am · In 4 days" at the top and gets a notification. She can change it any time with **Change**.
+- **Delivered.** The day after the delivery, everything that was on the list moves into a **Delivered** section and the calendar comes back for Mel to pick next week's delivery. Delivered items can be added again, drop off after two weeks, and parents can **Clear delivered** sooner.
 - Parents tick items off while shopping, then **Clear ticked items**. Declined and ticked items drop off the list after two weeks.
 - Kids can remove their own items while they're still waiting; parents can remove anything on the list.
 - **Who decides** is set on the Family page ("Shopping list run by"). Left on Automatic, it's the parent called Mel (or Mum); if there's no such parent, any parent can decide.
@@ -83,7 +85,7 @@ The family's **time zone** (used for reminder times and for "today") is set on t
 
 ## Notifications
 
-Each person turns notifications on per device: on their account page (⚙️ at the top), or from the prompt on their home screen. On the same page they can choose which notifications they get. Parents set the reminder schedule on the **Family** page and can send reminders immediately.
+Each person turns notifications on per device: on their account page (at the top), or from the prompt on their home screen. On the same page they can choose which notifications they get. Parents set the reminder schedule on the **Family** page and can send reminders immediately.
 
 - **Push notifications need HTTPS** (plain `http://localhost` also works for testing). If the family uses it over the internet, put it behind HTTPS. A home-network-only setup over plain `http://192.168…` can't use push.
 - **iPhone/iPad** (iOS 16.4+): open the site in Safari, tap **Share → Add to Home Screen**, open Bank of Dad from the Home Screen icon, then turn on notifications. Apple only allows web push for installed apps.

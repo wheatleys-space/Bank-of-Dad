@@ -119,18 +119,18 @@ export function createNotifier({ db, sender, log = console, now = () => Date.now
     if (items.length === 1) {
       const x = items[0];
       const amt = x.status === 'approved' ? x.approved_amount_pence : x.amount_pence;
-      title = x.status === 'approved' ? `✔ Approved: ${x.description}` : `Not approved: ${x.description}`;
+      title = x.status === 'approved' ? `Approved: ${x.description}` : `Not approved: ${x.description}`;
       body = x.status === 'approved' && x.approved_amount_pence !== x.amount_pence
         ? `${money(amt, fam.currency)} approved (you claimed ${money(x.amount_pence, fam.currency)})`
         : money(amt, fam.currency);
       if (x.decision_note) body += ` · “${x.decision_note}”`;
     } else {
       const total = approved.reduce((s, x) => s + x.approved_amount_pence, 0);
-      title = approved.length ? `✔ ${plural(approved.length, 'claim')} approved` : `${plural(rejected.length, 'claim')} not approved`;
+      title = approved.length ? `${plural(approved.length, 'claim')} approved` : `${plural(rejected.length, 'claim')} not approved`;
       body = [approved.length ? `${money(total, fam.currency)} on its way` : '', approved.length && rejected.length ? `${rejected.length} not approved` : '']
         .filter(Boolean).join(' · ');
     }
-    await sendToUsers([childId], { title, body, url: '/#/home', tag: 'decisions' }, 'decisions');
+    await sendToUsers([childId], { title, body, url: '/#/mine', tag: 'decisions' }, 'decisions');
   }
 
   /** Send everything still queued (quietMs = 0), or only what has sat for a while (the scheduled sweep). */
@@ -142,7 +142,7 @@ export function createNotifier({ db, sender, log = console, now = () => Date.now
   async function paymentRecorded(p, itemCount) {
     const fam = await familyOf(p.family_id);
     await sendToUsers([p.child_id], {
-      title: `💸 You've been paid ${money(p.amount_pence, fam.currency)}`,
+      title: `You've been paid ${money(p.amount_pence, fam.currency)}`,
       body: `${p.method}${p.reference ? ` · ${p.reference}` : ''} · covers ${plural(itemCount, 'claim')}`,
       url: '/#/payments',
       tag: `payment-${p.id}`,
@@ -183,7 +183,7 @@ export function createNotifier({ db, sender, log = console, now = () => Date.now
       const r = await sendToUsers([k.id], {
         title: `You're owed ${money(k.owed, fam.currency)}`,
         body: `${plural(k.owed_count, 'approved claim')} not paid yet. We've reminded your parents too.`,
-        url: '/#/home',
+        url: '/#/mine',
         tag: 'reminder',
       }, 'reminders');
       results.kids += r.sent;

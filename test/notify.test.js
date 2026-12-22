@@ -53,7 +53,7 @@ test('push notifications for claims, decisions, payments and reminders', async (
   await inst.notifier.flushAll();
   assert.equal(sent.length, 1);
   assert.equal(sent[0].endpoint, 'https://push.example/amy');
-  assert.equal(sent[0].title, '✔ 2 claims approved');
+  assert.equal(sent[0].title, '2 claims approved');
   assert.match(sent[0].body, /£7\.50/);
   sent.length = 0;
 
@@ -74,7 +74,7 @@ test('push notifications for claims, decisions, payments and reminders', async (
   await dad('POST', '/api/payments', { child_id: amyId, expense_ids: [c1.id, c2.id], method: 'Cash' });
   await settle();
   assert.equal(sent.length, 1);
-  assert.equal(sent[0].title, "💸 You've been paid £7.50");
+  assert.equal(sent[0].title, "You've been paid £7.50");
   assert.match(sent[0].body, /Cash · covers 2 claims/);
   sent.length = 0;
 
@@ -118,7 +118,7 @@ test('push notifications for claims, decisions, payments and reminders', async (
   await dad('POST', `/api/expenses/${c3.id}/decision`, { decision: 'approve' });
   await inst.scheduled(new Date(Date.now() + 120_000));
   assert.equal(sent.length, 1);
-  assert.equal(sent[0].title, '✔ Approved: Pens');
+  assert.equal(sent[0].title, 'Approved: Pens');
 
   // Expired subscriptions are cleaned up
   failEndpoint = 'https://push.example/dad';

@@ -1,4 +1,6 @@
-import { columnChart, barChart, swatch } from './charts.js';
+import { columnChart, barChart, donutChart, swatch } from './charts.js';
+import { icon } from './icons.js';
+import { avatar, AVATAR_KEYS, avatarName } from './avatars.js';
 import { deriveKey, newCredential } from './kdf.js';
 
 // ---------------------------------------------------------------------------
@@ -19,19 +21,31 @@ function html(strings, ...vals) {
   return raw(out);
 }
 
-const state = { me: null, categories: [], methods: [], currencies: [], children: [], pendingCount: 0 };
+const state = { me: null, categories: [], methods: [], currencies: [], children: [], people: [], pendingCount: 0 };
 
-const CAT_EMOJI = {
-  'Food & snacks': '🍔', Transport: '🚌', School: '📚', Clothes: '👕', Entertainment: '🎬',
-  Gifts: '🎁', 'Hobbies & sport': '⚽', 'Tech & games': '🎮', Toiletries: '🧴', Other: '🧾',
+/** An icon as markup that html`` won't escape. */
+const I = (name, opts) => raw(icon(name, opts));
+const CAT_ICON = {
+  'Food & snacks': 'utensils', Transport: 'bus', School: 'book-open', Clothes: 'shirt', Entertainment: 'clapperboard',
+  Gifts: 'gift', 'Hobbies & sport': 'volleyball', 'Tech & games': 'gamepad-2', Toiletries: 'spray-can', Other: 'receipt',
 };
+const catIcon = (c, opts) => I(CAT_ICON[c] || 'receipt', opts);
 const STATUS = {
-  pending: { label: 'Waiting', icon: '⏳' },
-  approved: { label: 'Approved', icon: '✔' },
-  paid: { label: 'Paid', icon: '💸' },
-  rejected: { label: 'Not approved', icon: '✖' },
+  pending: { label: 'Waiting', icon: 'hourglass' },
+  approved: { label: 'Approved', icon: 'check' },
+  paid: { label: 'Paid', icon: 'banknote' },
+  rejected: { label: 'Not approved', icon: 'x' },
 };
-const pill = (s) => html`<span class="pill ${s}"><span aria-hidden="true">${STATUS[s].icon}</span>${STATUS[s].label}</span>`;
+const pill = (s) => html`<span class="pill ${s}">${I(STATUS[s].icon, { size: 14 })}${STATUS[s].label}</span>`;
+
+/** Family members' animal avatars. */
+const personOf = (id) => (id === state.me?.id ? state.me : state.people.find((p) => p.id === id));
+const av = (id, size = 36) => raw(avatar(personOf(id)?.avatar || 'bear', { size }));
+const firstName = (n) => String(n || '').split(/\s+/)[0];
+/** An empty-state block: a soft icon circle and a line of text. */
+const emptyBlock = (name, text, extra = '') => html`<div class="big">${I(name, { size: 28 })}</div><p>${text}</p>${extra}`;
+/** A page title with its icon. */
+const pageTitle = (name, text) => html`<h1><span class="head-ico">${I(name, { size: 22 })}</span>${text}</h1>`;
 
 const todayISO = () => {
   const d = new Date();
@@ -239,12 +253,12 @@ function pushBanner() {
   const why = parent ? 'Get a ping when a claim comes in, plus reminders about what you still owe.'
     : 'Get a ping when your claims are approved and when you get paid.';
   if (push.isIOS && !push.standalone) {
-    return html`<div class="banner" id="push-banner"><span class="banner-icon" aria-hidden="true">🔔</span>
+    return html`<div class="banner" id="push-banner"><span class="banner-icon">${I('bell')}</span>
       <div class="grow"><b>Want notifications?</b> ${why}<br><span class="small">On iPhone/iPad: tap <b>Share</b> → <b>Add to Home Screen</b>, then open Bank of Dad from your Home Screen.</span></div>
       <button class="close" data-dismiss-push aria-label="Dismiss">×</button></div>`;
   }
   if (!push.supported || Notification.permission !== 'default') return '';
-  return html`<div class="banner" id="push-banner"><span class="banner-icon" aria-hidden="true">🔔</span>
+  return html`<div class="banner" id="push-banner"><span class="banner-icon">${I('bell')}</span>
     <div class="grow"><b>Turn on notifications?</b> ${why}</div>
     <button class="btn primary small" data-enable-push>Turn on</button>
     <button class="close" data-dismiss-push aria-label="Dismiss">×</button></div>`;
@@ -260,13 +274,13 @@ function wirePushBanner(root) {
       await busy(btn, async () => {
         await enablePush();
         $('#push-banner')?.remove();
-        toast('Notifications are on 🔔');
+        toast('Notifications are on');
       });
     }
   });
 }
 
-const LOGO = `<svg viewBox="0 0 64 64" aria-hidden="true"><path d="M32 9 8 22v5h48v-5L32 9Z" fill="#c99a2e"/><circle cx="32" cy="19" r="3.2" fill="#be185d"/><g fill="currentColor"><rect x="13" y="30" width="7" height="18" rx="1.5"/><rect x="28.5" y="30" width="7" height="18" rx="1.5"/><rect x="44" y="30" width="7" height="18" rx="1.5"/></g><rect x="8" y="50" width="48" height="6" rx="1.5" fill="#c99a2e"/></svg>`;
+const LOGO = `<svg viewBox="0 0 64 64" aria-hidden="true"><path d="M7 29 32 8l25 21" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><path d="M44 12h6v10" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><path d="M13 31v14M51 31v14" stroke="currentColor" stroke-width="5" stroke-linecap="round"/><circle cx="21" cy="35" r="5" fill="currentColor"/><path d="M12 50c0-6 4-9 9-9s9 3 9 9z" fill="currentColor"/><circle cx="43" cy="35" r="5" fill="#f59ac2"/><path d="M34 50c0-6 4-9 9-9s9 3 9 9z" fill="#f59ac2"/><circle cx="32" cy="30" r="6" fill="#ec4f9c"/><path d="M21 50c0-8 5-12 11-12s11 4 11 12z" fill="#ec4f9c"/><path d="M9 54q23 -8 46 0" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/></svg>`;
 
 // ---------------------------------------------------------------------------
 // Router
@@ -277,7 +291,8 @@ const currentPath = () => location.hash.replace(/^#/, '') || '/';
 const ROUTES = [
   { re: /^\/login$/, view: viewLogin, public: true },
   { re: /^\/setup$/, view: viewSetup, public: true },
-  { re: /^\/home$/, view: viewKidHome, role: 'child' },
+  { re: /^\/home$/, view: viewHome },
+  { re: /^\/mine$/, view: viewKidHome, role: 'child' },
   { re: /^\/new$/, view: () => viewClaimForm() },
   { re: /^\/claims\/(\d+)\/edit$/, view: (id) => viewClaimForm(Number(id)) },
   { re: /^\/review$/, view: viewReview, role: 'parent' },
@@ -313,7 +328,7 @@ async function renderOnce() {
   const path = currentPath();
   const route = ROUTES.find((r) => r.re.test(path));
   if (!route || (route.role && state.me?.role !== route.role)) {
-    go(state.me ? (state.me.role === 'parent' ? '/review' : '/home') : '/login');
+    go(state.me ? '/home' : '/login');
     return;
   }
   if (!route.public && !state.me) { go('/login'); return; }
@@ -326,20 +341,24 @@ async function renderOnce() {
   try {
     await route.view(...path.match(route.re).slice(1));
   } catch (e) {
-    if (seq === renderSeq && e.message !== 'Please log in') main.innerHTML = html`<div class="card empty"><div class="big">😕</div><p>${e.message}</p></div>`.s;
+    if (seq === renderSeq && e.message !== 'Please log in') main.innerHTML = html`<div class="card empty">${emptyBlock('circle-alert', e.message)}</div>`.s;
   }
   window.scrollTo(0, 0);
 }
 window.addEventListener('hashchange', render);
 
 async function refreshMeta() {
-  if (state.me?.role === 'parent') {
-    const bal = await GET('/api/balances');
+  const [counts, people, bal] = await Promise.all([
+    state.me ? GET('/api/counts').catch(() => ({})) : {},
+    GET('/api/people').catch(() => state.people),
+    state.me?.role === 'parent' ? GET('/api/balances') : null,
+  ]);
+  if (bal) {
     state.children = bal;
     state.pendingCount = bal.reduce((s, b) => s + b.pending_count, 0);
   }
+  state.people = people || [];
   // Lift requests and late checkouts waiting for a parent; shopping items waiting for whoever runs the list.
-  const counts = state.me ? await GET('/api/counts').catch(() => ({})) : {};
   state.pendingTaxi = counts.taxi || 0;
   state.pendingCabana = counts.cabana || 0;
   if (state.me?.role === 'parent' && counts.claims !== undefined) state.pendingCount = counts.claims;
@@ -354,44 +373,128 @@ async function renderChrome(path) {
   const parent = me.role === 'parent';
   // Expenses pages share one bottom button and get their own row of buttons at the top.
   const expenseTabs = parent
-    ? [['/review', '📥', 'To review', state.pendingCount, 'Review'], ['/pay', '💸', 'Pay up', 0, 'Pay'], ['/claims', '🧾', 'All claims', 0, 'Claims'],
-      ['/payments', '📒', 'Payments', 0, 'Paid'], ['/insights', '📊', 'Insights', 0, 'Stats']]
-    : [['/home', '🧾', 'My claims', 0, 'Claims'], ['/new', '➕', 'New claim', 0, 'New'], ['/payments', '📒', 'Payments', 0, 'Paid'],
-      ['/insights', '📊', 'My spending', 0, 'Spending']];
-  const inExpenses = /^\/(review|pay|claims|payments|insights|home|new)(\/|$)/.test(path);
+    ? [['/review', 'inbox', 'To review', state.pendingCount, 'Review'], ['/pay', 'hand-coins', 'Pay up', 0, 'Pay'], ['/claims', 'receipt', 'All claims', 0, 'Claims'],
+      ['/payments', 'wallet', 'Payments', 0, 'Paid'], ['/insights', 'chart-column', 'Stats', 0, 'Stats']]
+    : [['/mine', 'receipt', 'My claims', 0, 'Claims'], ['/new', 'plus', 'New claim', 0, 'New'], ['/payments', 'wallet', 'Payments', 0, 'Paid'],
+      ['/insights', 'chart-column', 'My spending', 0, 'Spending']];
+  const inExpenses = /^\/(review|pay|claims|payments|insights|mine|new)(\/|$)/.test(path);
   if (inExpenses) state.lastExpense = path;
   const current = (href) => path === href || path.startsWith(`${href}/`) || (href === '/claims' && /^\/claims\/\d+\/edit$/.test(path) && parent)
-    || (href === '/home' && /^\/claims\/\d+\/edit$/.test(path) && !parent) || (href === '/claims' && path === '/new' && parent);
+    || (href === '/mine' && /^\/claims\/\d+\/edit$/.test(path) && !parent) || (href === '/claims' && path === '/new' && parent);
   const sections = [
-    [state.lastExpense || expenseTabs[0][0], '💰', 'Expenses', state.pendingCount, inExpenses],
-    ['/taxi', '🚕', 'Taxi', state.pendingTaxi, path === '/taxi'],
-    ['/cabana', '🏖️', 'Cabana', state.pendingCabana, path === '/cabana'],
-    ['/shopping', '🛒', 'Shop', state.pendingShopping, path === '/shopping'],
-    ...(parent ? [['/family', '👨‍👩‍👧', 'Family', 0, path === '/family']] : []),
+    ['/home', 'house', 'Home', 0, path === '/home'],
+    [state.lastExpense || expenseTabs[0][0], 'wallet', 'Expenses', state.pendingCount, inExpenses],
+    ['/taxi', 'car-taxi-front', 'Taxi', state.pendingTaxi, path === '/taxi'],
+    ['/cabana', 'tree-palm', 'Cabana', state.pendingCabana, path === '/cabana'],
+    ['/shopping', 'shopping-cart', 'Shop', state.pendingShopping, path === '/shopping'],
+    ...(parent ? [['/family', 'users', 'Family', 0, path === '/family']] : []),
   ];
   const badge = (n) => (n ? html`<span class="badge" aria-label="${n} waiting">${n}</span>` : '');
   chrome.innerHTML = html`
     <header class="topbar"><div class="topbar-inner">
-      <a class="logo" href="#/">${raw(LOGO)}<span>Bank of Dad<small>${me.family.name}</small></span></a>
+      <a class="logo" href="#/home">${raw(LOGO)}<span>Bank of Dad<small>${me.family.name}</small></span></a>
       <span class="spacer"></span>
-      <div class="who"><a class="account-link" href="#/account" title="My account and notifications"><span aria-hidden="true">⚙️</span><span class="name">${me.name}</span></a>
-        <button class="btn small" data-logout>Log out</button></div>
+      <a class="me-link ${path === '/account' ? 'on' : ''}" href="#/account" title="My account, avatar and notifications">
+        <span class="name">${firstName(me.name)}</span>${raw(avatar(me.avatar, { size: 38, label: `${me.name}: my account` }))}</a>
     </div></header>
     ${inExpenses ? html`<nav class="tabs" aria-label="Expenses"><div class="tabs-inner">
-      ${expenseTabs.map(([href, icon, label, count, short]) => html`<a href="#${href}" ${raw(current(href) ? 'aria-current="page"' : '')}>
-        <span class="ico" aria-hidden="true">${icon}</span><span class="lbl">${label}</span><span class="lbl-short" aria-hidden="true">${short || label}</span>${badge(count)}</a>`)}
+      ${expenseTabs.map(([href, ico, label, count, short]) => html`<a href="#${href}" ${raw(current(href) ? 'aria-current="page"' : '')}>
+        ${I(ico, { size: 18 })}<span class="lbl">${label}</span><span class="lbl-short" aria-hidden="true">${short || label}</span>${badge(count)}</a>`)}
     </div></nav>` : ''}
     <nav class="bottom-nav" aria-label="Main"><div class="bottom-inner">
-      ${sections.map(([href, icon, label, count, on]) => html`<a href="#${href}" ${raw(on ? 'aria-current="page"' : '')}>
-        <span class="ico" aria-hidden="true">${icon}</span><span class="lbl">${label}</span>${badge(count)}</a>`)}
+      ${sections.map(([href, ico, label, count, on]) => html`<a href="#${href}" ${raw(on ? 'aria-current="page"' : '')}>
+        <span class="ico">${I(ico, { size: 22 })}${badge(count)}</span><span class="lbl">${label}</span></a>`)}
     </div></nav>`.s;
-  $('[data-logout]', chrome).addEventListener('click', async () => {
-    const sub = await pushSubscription().catch(() => null);
-    if (sub) await POST('/api/push/unsubscribe', { endpoint: sub.endpoint }).catch(() => {});
-    await POST('/api/logout').catch(() => {});
-    state.me = null;
-    go('/login');
-  });
+}
+
+async function logout() {
+  const sub = await pushSubscription().catch(() => null);
+  if (sub) await POST('/api/push/unsubscribe', { endpoint: sub.endpoint }).catch(() => {});
+  await POST('/api/logout').catch(() => {});
+  state.me = null;
+  go('/login');
+}
+
+// ---------------------------------------------------------------------------
+// Home
+// ---------------------------------------------------------------------------
+const ACTIVITY = {
+  claim: ['receipt', (a) => html`<b>${a.name}</b> claimed ${money(a.amount)} for ${a.what}`],
+  approved: ['check', (a) => html`<b>${a.name}</b> approved ${a.other ? html`${a.other}’s ` : ''}${a.what} (${money(a.amount)})`],
+  declined: ['x', (a) => html`<b>${a.name}</b> declined ${a.other ? html`${a.other}’s ` : ''}${a.what}`],
+  payment: ['banknote', (a) => html`<b>${a.name}</b> paid ${a.other || ''} ${money(a.amount)} by ${a.what.toLowerCase()}`],
+  shopping: ['shopping-cart', (a) => html`<b>${a.name}</b> added ${a.what}${a.other ? html` × ${a.other}` : ''} to the shopping list`],
+  lift: ['car-taxi-front', (a) => html`<b>${a.name}</b> booked a lift${a.other && a.other !== a.name ? html` for ${a.other}` : ''}: ${a.what}`],
+  cabana: ['tree-palm', (a) => html`<b>${a.name}</b> booked the Cabana${a.other && a.other !== a.name ? html` for ${a.other}` : ''} from ${fmtDay(a.what)}`],
+};
+const ACTIVITY_LINK = { claim: '/claims', approved: '/claims', declined: '/claims', payment: '/payments', shopping: '/shopping', lift: '/taxi', cabana: '/cabana' };
+
+function ago(iso) {
+  const mins = Math.round((Date.now() - Date.parse(iso)) / 6e4);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins} min ago`;
+  const hours = Math.round(mins / 60);
+  if (hours < 24) return `${hours} hour${hours === 1 ? '' : 's'} ago`;
+  const days = Math.round(hours / 24);
+  return days === 1 ? 'yesterday' : `${days} days ago`;
+}
+
+async function viewHome() {
+  const parent = state.me.role === 'parent';
+  const [activity, shopping, bal] = await Promise.all([
+    GET('/api/activity').catch(() => []),
+    GET('/api/shopping').catch(() => []),
+    parent ? state.children : GET('/api/balances').then((b) => b[0]),
+  ]);
+  const onList = shopping.filter((i) => i.status === 'included').length;
+  const hour = new Date().getHours();
+  const hello = hour < 12 ? 'Good morning' : hour < 18 ? 'Hi' : 'Good evening';
+  const owed = parent ? bal.reduce((s, b) => s + b.owed, 0) : bal?.owed || 0;
+  const tile = (href, ico, tone, value, label, sub = '') => html`<a class="tile home-tile ${tone}" href="#${href}">
+    <span class="tile-ico">${I(ico, { size: 22 })}</span>
+    <span class="tile-text"><span class="value num">${value}</span><span class="label">${label}</span>${sub ? html`<span class="sub">${sub}</span>` : ''}</span></a>`;
+  const tiles = parent ? [
+    tile('/review', 'inbox', 'pink', state.pendingCount, state.pendingCount === 1 ? 'Claim to approve' : 'Claims to approve'),
+    tile('/shopping', 'shopping-cart', 'lilac', onList, onList === 1 ? 'Item on the shopping list' : 'Items on the shopping list',
+      state.pendingShopping ? `${state.pendingShopping} waiting for ${state.me.shopping.can_decide ? 'you' : firstName(state.me.shopping.approver_name) || 'a parent'}` : ''),
+    tile('/pay', 'hand-coins', 'blue', money(owed, true), 'Owed to the kids'),
+    tile('/taxi', 'car-taxi-front', 'peach', state.pendingTaxi + state.pendingCabana, 'Booking requests',
+      state.pendingCabana ? `${state.pendingCabana} late checkout${state.pendingCabana === 1 ? '' : 's'}` : ''),
+  ] : [
+    tile('/mine', 'piggy-bank', 'pink', money(owed, true), 'Owed to you', bal?.owed_count ? `${bal.owed_count} approved, not paid yet` : ''),
+    tile('/mine', 'hourglass', 'lilac', bal?.pending_count || 0, 'Waiting for approval', bal?.pending ? money(bal.pending) : ''),
+    tile('/shopping', 'shopping-cart', 'blue', onList, onList === 1 ? 'Item on the shopping list' : 'Items on the shopping list'),
+    tile('/payments', 'banknote', 'peach', money(bal?.paid || 0, true), 'Paid back so far'),
+  ];
+  const actions = parent
+    ? [['/new', 'receipt', 'Add expense'], ['/shopping', 'shopping-cart', 'Add to shopping'], ['/pay', 'hand-coins', 'Pay a kid'], ['/insights', 'chart-column', 'View stats']]
+    : [['/new', 'receipt', 'Add expense'], ['/shopping', 'shopping-cart', 'Add to shopping'], ['/taxi', 'car-taxi-front', 'Ask for a lift'], ['/cabana', 'tree-palm', 'Book the Cabana']];
+  const others = state.people.filter((p) => p.id !== state.me.id);
+  $('#main').innerHTML = html`
+    <section class="hello">
+      <div class="hello-text"><h1>${hello}, ${firstName(state.me.name)}!</h1>
+        <p class="muted">Here’s what’s happening in the ${state.me.family.name.replace(/^the\s+/i, '')} house.</p></div>
+      <div class="team" aria-label="Your family">${state.people.map((p) => html`<span class="team-member" title="${p.name}">${raw(avatar(p.avatar, { size: 44 }))}<span>${firstName(p.name)}</span></span>`)}</div>
+    </section>
+    ${pushBanner()}
+    <div class="home-tiles">${tiles}</div>
+    <div class="home-grid">
+      <section class="card"><div class="row between"><h2>Recent activity</h2></div>
+        ${activity.length ? html`<ul class="list activity">${activity.slice(0, 8).map((a) => {
+          const who = personOf(a.actor_id);
+          const [ico, text] = ACTIVITY[a.kind];
+          const link = parent || !['claim', 'approved', 'declined'].includes(a.kind) ? ACTIVITY_LINK[a.kind] : '/mine';
+          return html`<li><a class="activity-item" href="#${link}">${av(a.actor_id, 40)}
+            <span class="main"><span class="title">${text({ ...a, name: who ? (who.id === state.me.id ? 'You' : firstName(who.name)) : 'Someone' })}</span>
+              <span class="meta">${ago(a.at)}</span></span>
+            <span class="activity-ico">${I(ico, { size: 16 })}</span></a></li>`;
+        })}</ul>` : html`<div class="empty">${emptyBlock('sparkles', others.length ? 'Nothing new in the last few weeks.' : 'Add your family on the Family page to get going.')}</div>`}
+      </section>
+      <section class="card"><h2>Quick actions</h2>
+        <div class="quick">${actions.map(([href, ico, label]) => html`<a class="quick-btn" href="#${href}"><span class="quick-ico">${I(ico, { size: 22 })}</span>${label}</a>`)}</div>
+      </section>
+    </div>`.s;
+  wirePushBanner($('#main'));
 }
 
 // ---------------------------------------------------------------------------
@@ -468,9 +571,9 @@ async function viewSetup() {
 function claimItem(e, { showChild = false } = {}) {
   const changed = e.approved_amount != null && e.approved_amount !== e.amount;
   return html`<li><button class="item" data-claim="${e.id}">
-    <span class="emoji" aria-hidden="true">${CAT_EMOJI[e.category] || '🧾'}</span>
+    ${showChild ? html`<span class="lead">${av(e.child_id, 42)}</span>` : html`<span class="emoji">${catIcon(e.category)}</span>`}
     <span class="main"><span class="title">${e.description}</span>
-      <span class="meta">${showChild ? html`<b>${e.child_name}</b> · ` : ''}${fmtDate(e.spent_on)} · ${e.category}${e.receipt_url ? ' · 📎' : ''}${isForeign(e) ? html` · <span class="foreign">${spentNote(e)}</span>` : ''}</span></span>
+      <span class="meta">${showChild ? html`<b>${e.child_name}</b> · ` : ''}${fmtDate(e.spent_on)} · ${e.category}${e.receipt_url ? html` · ${I('paperclip', { size: 13, label: 'Receipt attached' })}` : ''}${isForeign(e) ? html` · <span class="foreign">${spentNote(e)}</span>` : ''}</span></span>
     <span class="amt">${changed ? html`<s>${money(e.amount)}</s>${money(e.approved_amount)}` : money(e.amount)}<br>${pill(e.status)}</span>
   </button></li>`;
 }
@@ -490,13 +593,13 @@ async function openClaim(id, onChange = render) {
   const m = modal(html`${modalHead(e.description)}
     <p>${pill(e.status)}</p>
     <dl class="facts">
-      ${parent ? html`<dt>Who</dt><dd>${e.child_name}</dd>` : ''}
+      ${parent ? html`<dt>Who</dt><dd class="with-ico">${av(e.child_id, 24)} ${e.child_name}</dd>` : ''}
       ${isForeign(e) ? html`<dt>Spent</dt><dd class="num">${spentNote(e)}</dd>
         <dt>Exchange rate</dt><dd>1 ${e.currency} = ${fmtRate(e.fx_rate)} ${homeCurrency()} <span class="muted small">${e.fx_source === 'manual' ? '(entered by hand)' : `(official rate, ${fmtDate(e.fx_date)})`}</span></dd>` : ''}
       <dt>Claimed</dt><dd class="num">${money(e.amount)}</dd>
       ${e.approved_amount != null ? html`<dt>Approved</dt><dd class="num">${money(e.approved_amount)}</dd>` : ''}
       <dt>Spent on</dt><dd>${fmtDate(e.spent_on)}</dd>
-      <dt>Category</dt><dd>${CAT_EMOJI[e.category] || ''} ${e.category}</dd>
+      <dt>Category</dt><dd class="with-ico">${catIcon(e.category, { size: 16 })} ${e.category}</dd>
       ${e.notes ? html`<dt>Notes</dt><dd>${e.notes}</dd>` : ''}
       ${e.decided_at ? html`<dt>${e.status === 'rejected' ? 'Declined by' : 'Approved by'}</dt><dd>${e.decided_by_name} · ${fmtDate(e.decided_at)}</dd>` : ''}
       ${e.decision_note ? html`<dt>Parent note</dt><dd>“${e.decision_note}”</dd>` : ''}
@@ -505,9 +608,9 @@ async function openClaim(id, onChange = render) {
     </dl>
     ${e.receipt_url ? html`<a href="${e.receipt_url}" target="_blank" rel="noopener"><img class="receipt-full" src="${e.receipt_url}" alt="Receipt for ${e.description}"></a>` : html`<p class="muted small">No receipt attached.</p>`}
     <div class="row" id="claim-actions">
-      ${parent && e.status === 'pending' ? html`<button class="btn good" data-act="approve">✔ Approve</button><button class="btn danger" data-act="reject">✖ Decline</button>` : ''}
-      ${parent && (e.status === 'approved' || e.status === 'rejected') ? html`<button class="btn" data-act="reset">↩ Undo decision</button>` : ''}
-      ${canEdit ? html`<a class="btn" href="#/claims/${e.id}/edit" data-close>✏️ Edit</a><button class="btn danger" data-act="delete">🗑 Delete</button>` : ''}
+      ${parent && e.status === 'pending' ? html`<button class="btn primary" data-act="approve">${I('check', { size: 18 })} Approve</button><button class="btn danger" data-act="reject">${I('x', { size: 18 })} Decline</button>` : ''}
+      ${parent && (e.status === 'approved' || e.status === 'rejected') ? html`<button class="btn" data-act="reset">${I('undo-2', { size: 18 })} Undo decision</button>` : ''}
+      ${canEdit ? html`<a class="btn" href="#/claims/${e.id}/edit" data-close>${I('pencil', { size: 18 })} Edit</a><button class="btn danger" data-act="delete">${I('trash-2', { size: 18 })} Delete</button>` : ''}
     </div>`.s);
   $('#claim-actions', m.root).addEventListener('click', async (ev) => {
     const btn = ev.target.closest('[data-act]');
@@ -534,11 +637,9 @@ async function viewKidHome() {
   const [claims, [bal]] = await Promise.all([GET('/api/expenses'), GET('/api/balances')]);
   let filter = 'all';
   const main = $('#main');
-  const greeting = new Date().getHours() < 12 ? 'Good morning' : new Date().getHours() < 18 ? 'Hi' : 'Evening';
   main.innerHTML = html`
-    <div class="page-head"><h1>${greeting}, ${state.me.name} 👋</h1><span class="spacer"></span>
-      <a class="btn primary big" href="#/new">➕ New claim</a></div>
-    ${pushBanner()}
+    <div class="page-head">${pageTitle('receipt', 'My claims')}<span class="spacer"></span>
+      <a class="btn primary" href="#/new">${I('plus', { size: 18 })} New claim</a></div>
     <div class="grid grid-tiles">
       <div class="tile hero"><div class="label">Owed to you</div><div class="value num">${money(bal?.owed || 0)}</div><div class="sub">${bal?.owed_count || 0} approved, not paid yet</div></div>
       <div class="tile"><div class="label">Waiting for approval</div><div class="value num">${money(bal?.pending || 0)}</div><div class="sub">${bal?.pending_count || 0} claim${bal?.pending_count === 1 ? '' : 's'}</div></div>
@@ -552,7 +653,7 @@ async function viewKidHome() {
   const draw = () => {
     const rows = claims.filter((c) => filter === 'all' || c.status === filter);
     $('#claims').innerHTML = rows.length ? rows.map((c) => claimItem(c).s).join('')
-      : html`<li class="empty"><div class="big">🪙</div><p>${filter === 'all' ? 'No claims yet. Bought something you need paying back for? Add it!' : 'Nothing here.'}</p></li>`.s;
+      : html`<li class="empty">${emptyBlock('coins', filter === 'all' ? 'No claims yet. Bought something you need paying back for? Add it!' : 'Nothing here.')}</li>`.s;
   };
   draw();
   main.addEventListener('click', (e) => {
@@ -563,7 +664,6 @@ async function viewKidHome() {
     draw();
   });
   wireClaimClicks($('#claims'));
-  wirePushBanner(main);
 }
 
 const ENTRY_MODE_KEY = 'bod_entry_mode';
@@ -573,7 +673,7 @@ async function viewClaimForm(id) {
   const existing = id ? await GET(`/api/expenses/${id}`) : null;
   const children = parent ? state.children.filter((c) => c.active) : [];
   if (parent && !existing && !children.length) {
-    $('#main').innerHTML = html`<div class="card empty"><div class="big">👶</div><p>Add a child on the Family page first.</p><a class="btn primary" href="#/family">Go to Family</a></div>`.s;
+    $('#main').innerHTML = html`<div class="card empty">${emptyBlock('baby', 'Add a child on the Family page first.', html`<a class="btn primary" href="#/family">Go to Family</a>`)}</div>`.s;
     return;
   }
   let receipt; // undefined = unchanged, null = remove, string = new data URL
@@ -586,24 +686,24 @@ async function viewClaimForm(id) {
   const startAmount = existing ? existing.original_amount.toFixed(currencyDecimals(startCurrency)) : '';
   const preselect = new URLSearchParams(location.hash.split('?')[1] || '').get('child');
   $('#main').innerHTML = html`
-    <div class="page-head"><h1>${existing ? 'Edit claim' : 'New claim'}</h1></div>
+    <div class="page-head">${pageTitle(existing ? 'pencil' : 'receipt', existing ? 'Edit claim' : 'New claim')}</div>
     ${existing ? '' : html`<div class="segmented" role="group" aria-label="How do you want to add it?">
-      <button type="button" data-mode="photo" aria-pressed="${mode === 'photo'}"><span aria-hidden="true">📷</span> Snap the receipt</button>
-      <button type="button" data-mode="type" aria-pressed="${mode === 'type'}"><span aria-hidden="true">⌨️</span> Type it in</button>
+      <button type="button" data-mode="photo" aria-pressed="${mode === 'photo'}">${I('camera', { size: 18 })} Snap the receipt</button>
+      <button type="button" data-mode="type" aria-pressed="${mode === 'type'}">${I('keyboard', { size: 18 })} Type it in</button>
     </div>`}
     <section class="card capture ${mode === 'photo' ? '' : 'hidden'}" id="capture">
       <div id="capture-start">
         <p class="capture-lead">Take a photo of your receipt and we'll fill in the details for you.</p>
-        <label class="btn primary big block capture-btn" for="cam">📷 Take a photo</label>
+        <label class="btn primary big block capture-btn" for="cam">${I('camera')} Take a photo</label>
         <input id="cam" class="visually-hidden" type="file" accept="image/*" capture="environment">
-        <label class="btn block" for="lib">🖼️ Choose from my photos</label>
+        <label class="btn block" for="lib">${I('image')} Choose from my photos</label>
         <input id="lib" class="visually-hidden" type="file" accept="image/*">
         <p class="hint">Lay it flat, in good light, with the whole receipt in the picture.</p>
       </div>
       <div id="capture-result" class="hidden">
         <div class="row capture-row"><img id="capture-img" class="receipt-thumb" alt="Your receipt">
           <div class="grow"><p id="scan-status" class="scan-status" role="status"></p>
-            <button type="button" class="btn small" id="retake">🔄 Use a different photo</button></div></div>
+            <button type="button" class="btn small" id="retake">${I('refresh-cw', { size: 16 })} Use a different photo</button></div></div>
       </div>
     </section>
     <form class="card ${mode === 'photo' ? 'hidden' : ''} mt" id="claim-form" novalidate>
@@ -626,14 +726,14 @@ async function viewClaimForm(id) {
           <button type="button" class="btn link small" id="fx-auto">Use the official rate instead</button></div>
       </div>
       <div class="field"><label id="cat-label">What kind of thing?</label>
-        <div class="chips" role="group" aria-labelledby="cat-label" id="cats">${state.categories.map((c) => html`<button type="button" class="chip" data-cat="${c}" aria-pressed="${c === category}">${CAT_EMOJI[c] || ''} ${c}</button>`)}</div></div>
+        <div class="chips" role="group" aria-labelledby="cat-label" id="cats">${state.categories.map((c) => html`<button type="button" class="chip" data-cat="${c}" aria-pressed="${c === category}">${catIcon(c, { size: 16 })} ${c}</button>`)}</div></div>
       <div class="field"><label for="notes">Anything else? <span class="muted">(optional)</span></label><textarea id="notes" name="notes" maxlength="1000" placeholder="Where, why, who with…">${existing?.notes || ''}</textarea></div>
       <div class="field" id="rcpt-field"><label for="rcpt">Receipt photo <span class="muted">(optional, but it helps!)</span></label>
         <input id="rcpt" type="file" accept="image/*">
         <div id="rcpt-preview" class="row"></div></div>
       <p class="error-text" id="err"></p>
       <div class="row"><button class="btn primary big">${existing ? 'Save changes' : 'Send to the Bank'}</button>
-        <a class="btn big" href="#${parent ? '/claims' : '/home'}">Cancel</a></div>
+        <a class="btn big" href="#${parent ? '/claims' : '/mine'}">Cancel</a></div>
     </form>`.s;
 
   const form = $('#claim-form');
@@ -738,7 +838,7 @@ async function viewClaimForm(id) {
     $('#capture-img').src = dataUrl;
     const status = $('#scan-status');
     status.className = 'scan-status working';
-    status.textContent = '🔎 Reading your receipt…';
+    status.textContent = 'Reading your receipt…';
     ['#desc-hint', '#amt-hint', '#date-hint'].forEach((h) => { $(h).textContent = ''; });
     let found = null;
     try {
@@ -746,8 +846,8 @@ async function viewClaimForm(id) {
       found = await scanReceipt(dataUrl, {
         monthFirst: homeCurrency() === 'USD',
         onProgress: (m) => {
-          if (m.status === 'recognizing text') status.textContent = `🔎 Reading your receipt… ${Math.round(m.progress * 100)}%`;
-          else if (/loading|initiali/.test(m.status || '')) status.textContent = '🔎 Getting the receipt reader ready (only slow the first time)…';
+          if (m.status === 'recognizing text') status.textContent = `Reading your receipt… ${Math.round(m.progress * 100)}%`;
+          else if (/loading|initiali/.test(m.status || '')) status.textContent = 'Getting the receipt reader ready (only slow the first time)…';
         },
       });
     } catch (err) {
@@ -772,7 +872,7 @@ async function viewClaimForm(id) {
       if (!found.date) $('#date-hint').textContent = "Couldn't spot a date, so we've used today.";
       status.className = got.length ? 'scan-status ok' : 'scan-status warn';
       status.textContent = got.length
-        ? `✨ Found the ${got.join(', ').replace(/, ([^,]*)$/, ' and $1')}. Check it's right, then send it.`
+        ? `Found the ${got.join(', ').replace(/, ([^,]*)$/, ' and $1')}. Check it's right, then send it.`
         : "We couldn't make out the details, but your photo is attached. Please fill them in below.";
     }
     scanned = true;
@@ -813,8 +913,8 @@ async function viewClaimForm(id) {
         if (existing) await PATCH(`/api/expenses/${existing.id}`, body);
         else await POST('/api/expenses', body);
         state.me.last_currency = body.currency;
-        toast(existing ? 'Saved' : parent ? 'Claim added' : 'Sent! Fingers crossed 🤞');
-        go(parent ? '/claims' : '/home');
+        toast(existing ? 'Saved' : parent ? 'Claim added' : 'Sent! Fingers crossed');
+        go(parent ? '/claims' : '/mine');
       } catch (err) { $('#err').textContent = err.message; }
     });
   });
@@ -827,16 +927,15 @@ async function viewReview() {
   const claims = await GET('/api/expenses?status=pending');
   const main = $('#main');
   main.innerHTML = html`
-    <div class="page-head"><h1>To review</h1><span class="muted">${claims.length} waiting</span><span class="spacer"></span>
-      <a class="btn" href="#/new">➕ Log a claim for a child</a>
-      ${claims.length > 1 ? html`<button class="btn good" id="approve-all">✔ Approve all</button>` : ''}</div>
-    ${pushBanner()}
-    ${claims.length ? '' : html`<div class="card empty"><div class="big">🎉</div><p>All caught up. Nothing waiting for approval.</p></div>`}
+    <div class="page-head">${pageTitle('inbox', 'To review')}<span class="muted">${claims.length} waiting</span><span class="spacer"></span>
+      <a class="btn" href="#/new">${I('plus', { size: 18 })} Log a claim for a child</a>
+      ${claims.length > 1 ? html`<button class="btn primary" id="approve-all">${I('check', { size: 18 })} Approve all</button>` : ''}</div>
+    ${claims.length ? '' : html`<div class="card empty">${emptyBlock('party-popper', 'All caught up. Nothing waiting for approval.')}</div>`}
     <div id="queue">${claims.map((e) => html`
       <article class="card review" data-id="${e.id}">
         ${e.receipt_url ? html`<img class="receipt-thumb" src="${e.receipt_url}" alt="Receipt" data-zoom="${e.receipt_url}">` : ''}
         <div>
-          <div class="muted small"><b>${e.child_name}</b> · ${fmtDate(e.spent_on)} · ${CAT_EMOJI[e.category] || ''} ${e.category}</div>
+          <div class="review-who">${av(e.child_id, 30)}<span class="muted small"><b>${e.child_name}</b> · ${fmtDate(e.spent_on)} · ${e.category}</span></div>
           <h3>${e.description}</h3>
           ${e.notes ? html`<p class="small">${e.notes}</p>` : ''}
         </div>
@@ -844,14 +943,13 @@ async function viewReview() {
         <div class="review-actions">
           <div class="money-input" title="Approve a different amount"><span>${currencySymbol()}</span><input aria-label="Amount to approve" data-amount inputmode="decimal" value="${e.amount.toFixed(2)}"></div>
           <input class="note" data-note placeholder="Note for ${e.child_name} (optional)" maxlength="500">
-          <button class="btn good" data-act="approve">✔ Approve</button>
-          <button class="btn danger" data-act="reject">✖ Decline</button>
+          <button class="btn primary" data-act="approve">${I('check', { size: 18 })} Approve</button>
+          <button class="btn danger" data-act="reject">${I('x', { size: 18 })} Decline</button>
           <button class="btn link small" data-claim="${e.id}">Details</button>
         </div>
       </article>`)}</div>`.s;
   const queue = $('#queue');
   wireClaimClicks(queue, render);
-  wirePushBanner(main);
   queue.addEventListener('click', async (ev) => {
     const zoom = ev.target.closest('[data-zoom]');
     if (zoom) { modal(html`${modalHead('Receipt')}<img class="receipt-full" src="${zoom.dataset.zoom}" alt="Receipt">`.s); return; }
@@ -862,7 +960,7 @@ async function viewReview() {
     if (body.decision === 'approve') body.amount = $('[data-amount]', card).value;
     await busy(btn, async () => {
       await POST(`/api/expenses/${card.dataset.id}/decision`, body);
-      toast(body.decision === 'approve' ? 'Approved ✔' : 'Declined');
+      toast(body.decision === 'approve' ? 'Approved' : 'Declined');
       card.remove();
       await renderChrome(currentPath());
       if (!$('#queue [data-id]')) render();
@@ -874,7 +972,7 @@ async function viewReview() {
       for (const card of $$('#queue [data-id]')) {
         await POST(`/api/expenses/${card.dataset.id}/decision`, { decision: 'approve', amount: $('[data-amount]', card).value, note: $('[data-note]', card).value });
       }
-      toast('All approved ✔');
+      toast('All approved');
       render();
     });
   });
@@ -886,13 +984,13 @@ async function viewPay() {
   const main = $('#main');
   const total = owing.reduce((s, b) => s + b.owed, 0);
   main.innerHTML = html`
-    <div class="page-head"><h1>Pay up</h1><span class="muted">${total ? html`You owe ${money(total)} in total` : ''}</span></div>
+    <div class="page-head">${pageTitle('hand-coins', 'Pay up')}<span class="muted">${total ? html`You owe ${money(total)} in total` : ''}</span></div>
     <p class="muted small">Pay your kids however you like (bank transfer, cash…), then tick off what you've paid here so everyone can see it's settled.</p>
-    ${owing.length ? '' : html`<div class="card empty"><div class="big">✅</div><p>You're all square. No approved claims waiting to be paid.</p></div>`}
+    ${owing.length ? '' : html`<div class="card empty">${emptyBlock('circle-check', "You're all square. No approved claims waiting to be paid.")}</div>`}
     <div class="grid grid-2">${owing.map((b) => {
       const items = approved.filter((e) => e.child_id === b.child_id);
       return html`<form class="card pay-card" data-child="${b.child_id}">
-        <div class="row between"><h2>${b.name}</h2><span class="owed num" data-total>${money(b.owed)}</span></div>
+        <div class="row between"><h2 class="with-ico">${av(b.child_id, 36)} ${b.name}</h2><span class="owed num" data-total>${money(b.owed)}</span></div>
         <div class="pay-items">${items.map((e) => html`<label><input type="checkbox" checked value="${e.id}" data-amt="${e.approved_amount}">
           <span class="grow">${e.description} <span class="muted small">· ${fmtDate(e.spent_on)}${isForeign(e) ? ` · ${spentNote(e)}` : ''}</span></span><span class="num">${money(e.approved_amount)}</span></label>`)}</div>
         <div class="inline-fields">
@@ -917,7 +1015,7 @@ async function viewPay() {
       const f = Object.fromEntries(new FormData(form));
       await busy(e.submitter, async () => {
         const p = await POST('/api/payments', { child_id: Number(form.dataset.child), expense_ids: ids, method: f.method, paid_on: f.paid_on, reference: f.reference });
-        toast(`Recorded ${money(p.amount)} paid 💷`);
+        toast(`Recorded ${money(p.amount)} paid`);
         render();
       });
     });
@@ -928,7 +1026,7 @@ async function viewAllClaims() {
   const main = $('#main');
   const q = { child_id: '', status: '', category: '', from: '', to: '', q: '' };
   main.innerHTML = html`
-    <div class="page-head"><h1>All claims</h1><span class="spacer"></span><a class="btn primary" href="#/new">➕ Log a claim</a></div>
+    <div class="page-head">${pageTitle('receipt', 'All claims')}<span class="spacer"></span><a class="btn primary" href="#/new">${I('plus', { size: 18 })} Log a claim</a></div>
     <form class="filters" id="filters">
       <div><label for="f-child">Child</label><select id="f-child" name="child_id"><option value="">Everyone</option>${state.children.map((c) => html`<option value="${c.child_id}">${c.name}</option>`)}</select></div>
       <div><label for="f-status">Status</label><select id="f-status" name="status"><option value="">Any</option>${Object.entries(STATUS).map(([k, v]) => html`<option value="${k}">${v.label}</option>`)}</select></div>
@@ -945,7 +1043,7 @@ async function viewAllClaims() {
     const rows = await GET(`/api/expenses?${params}`).catch(fail);
     if (!rows) return;
     $('#rows').innerHTML = rows.length ? rows.map((e) => html`<tr class="clickable" data-claim="${e.id}" tabindex="0">
-      <td>${fmtDate(e.spent_on)}</td><td>${e.child_name}</td><td>${e.description}${e.receipt_url ? ' 📎' : ''}</td>
+      <td>${fmtDate(e.spent_on)}</td><td><span class="with-ico">${av(e.child_id, 24)} ${e.child_name}</span></td><td>${e.description}${e.receipt_url ? html` ${I('paperclip', { size: 13, label: 'Receipt attached' })}` : ''}</td>
       <td class="hide-sm">${e.category}</td><td class="r">${money(e.amount)}${isForeign(e) ? html`<div class="small muted">${spentNote(e)}</div>` : ''}</td><td class="r">${e.approved_amount != null ? money(e.approved_amount) : '–'}</td><td>${pill(e.status)}</td></tr>`.s).join('')
       : '<tr><td colspan="7" class="empty">No claims match.</td></tr>';
     const claimed = rows.reduce((s, e) => s + e.amount, 0);
@@ -968,14 +1066,14 @@ async function viewPayments() {
   const parent = state.me.role === 'parent';
   const payments = await GET('/api/payments');
   $('#main').innerHTML = html`
-    <div class="page-head"><h1>${parent ? 'Payments' : 'Money paid to me'}</h1></div>
+    <div class="page-head">${pageTitle('wallet', parent ? 'Payments' : 'Money paid to me')}</div>
     <div class="card">${payments.length ? html`<div class="table-wrap"><table>
       <thead><tr><th>Date</th>${parent ? html`<th>Child</th>` : ''}<th class="r">Amount</th><th>How</th><th class="hide-sm">Reference</th><th class="hide-sm">Items</th>${parent ? html`<th></th>` : ''}</tr></thead>
-      <tbody>${payments.map((p) => html`<tr data-id="${p.id}"><td>${fmtDate(p.paid_on)}</td>${parent ? html`<td>${p.child_name}</td>` : ''}
+      <tbody>${payments.map((p) => html`<tr data-id="${p.id}"><td>${fmtDate(p.paid_on)}</td>${parent ? html`<td><span class="with-ico">${av(p.child_id, 24)} ${p.child_name}</span></td>` : ''}
         <td class="r"><b>${money(p.amount)}</b></td><td>${p.method}</td><td class="hide-sm">${p.reference || ''}</td>
         <td class="hide-sm">${p.item_count} claim${p.item_count === 1 ? '' : 's'}</td>
         ${parent ? html`<td><button class="btn small" data-view="${p.id}">View</button> <button class="btn small danger" data-undo="${p.id}" title="Undo this payment">Undo</button></td>` : ''}</tr>`)}</tbody>
-    </table></div>` : html`<div class="empty"><div class="big">📒</div><p>No payments yet.</p></div>`}</div>`.s;
+    </table></div>` : html`<div class="empty">${emptyBlock('wallet', 'No payments yet.')}</div>`}</div>`.s;
   $('#main').addEventListener('click', async (e) => {
     const undo = e.target.closest('[data-undo]');
     const view = e.target.closest('[data-view]');
@@ -1021,11 +1119,13 @@ async function viewInsights() {
   const parent = state.me.role === 'parent';
   const main = $('#main');
   main.innerHTML = html`
-    <div class="page-head"><h1>${parent ? 'Insights' : 'My spending'}</h1><span class="spacer"></span>
-      <a class="btn small" id="csv" href="/api/export.csv" download>⬇ Download CSV</a></div>
-    <div class="filters" id="ifilters">
-      <div><label for="i-period">Period</label><select id="i-period">${Object.entries(PERIODS).map(([k, v]) => html`<option value="${k}" ${raw(k === insightState.period ? 'selected' : '')}>${v.label}</option>`)}</select></div>
-      ${parent ? html`<div><label for="i-child">Child</label><select id="i-child"><option value="">Everyone</option>${state.children.map((c) => html`<option value="${c.child_id}" ${raw(String(c.child_id) === insightState.child_id ? 'selected' : '')}>${c.name}</option>`)}</select></div>` : ''}
+    <div class="page-head">${pageTitle('chart-column', parent ? 'Stats' : 'My spending')}<span class="spacer"></span>
+      <a class="btn small" id="csv" href="/api/export.csv" download>${I('download', { size: 16 })} Download CSV</a></div>
+    <div class="stat-filters">
+      <div class="chips" role="group" aria-label="Period" id="i-period">${Object.entries(PERIODS).map(([k, v]) => html`<button type="button" class="chip" data-period="${k}" aria-pressed="${k === insightState.period}">${v.label}</button>`)}</div>
+      ${parent && state.children.length > 1 ? html`<div class="chips" role="group" aria-label="Child" id="i-child">
+        <button type="button" class="chip" data-kid="" aria-pressed="${insightState.child_id === ''}">${I('users', { size: 16 })} Everyone</button>
+        ${state.children.map((c) => html`<button type="button" class="chip avatar-chip" data-kid="${c.child_id}" aria-pressed="${String(c.child_id) === insightState.child_id}">${av(c.child_id, 24)} ${firstName(c.name)}</button>`)}</div>` : ''}
     </div>
     <div id="insights"><p class="muted">Crunching numbers…</p></div>`.s;
   const load = async () => {
@@ -1038,8 +1138,15 @@ async function viewInsights() {
     const a = await GET(`/api/analytics?${params}`).catch(fail);
     if (a) drawInsights(a, from, to, parent);
   };
-  $('#i-period').addEventListener('change', (e) => { insightState.period = e.target.value; load(); });
-  $('#i-child')?.addEventListener('change', (e) => { insightState.child_id = e.target.value; load(); });
+  const pick = (group, attr, key) => $(group)?.addEventListener('click', (e) => {
+    const chip = e.target.closest(`[${attr}]`);
+    if (!chip) return;
+    insightState[key] = chip.getAttribute(attr);
+    $$(`${group} .chip`).forEach((c) => c.setAttribute('aria-pressed', String(c === chip)));
+    load();
+  });
+  pick('#i-period', 'data-period', 'period');
+  pick('#i-child', 'data-kid', 'child_id');
   await load();
 }
 
@@ -1054,7 +1161,7 @@ function drawInsights(a, from, to, parent) {
   const t = a.totals;
   const root = $('#insights');
   if (!t.claims) {
-    root.innerHTML = html`<div class="card empty"><div class="big">📊</div><p>No claims in this period yet.</p></div>`.s;
+    root.innerHTML = html`<div class="card empty">${emptyBlock('chart-column', 'No claims in this period yet.')}</div>`.s;
     return;
   }
   // Fill gaps so months with no spending show as zero.
@@ -1068,6 +1175,12 @@ function drawInsights(a, from, to, parent) {
   const childOrder = [...state.children].sort((x, y) => x.child_id - y.child_id).map((c) => c.child_id);
   const childClass = (id) => `c${(childOrder.indexOf(id) % 8) + 1}`;
   const showByChild = parent && !insightState.child_id && a.byChild.length > 1;
+  // At most six slices: the five biggest categories, and the rest together as "Other".
+  const cats = a.byCategory.filter((c) => c.approved > 0);
+  const top = cats.slice(0, cats.length > 6 ? 5 : 6);
+  const rest = cats.slice(top.length);
+  const slices = top.map((c, i) => ({ label: c.category, value: c.approved, count: c.count, cls: `c${i + 1}` }));
+  if (rest.length) slices.push({ label: `Other (${rest.length} kinds)`, value: rest.reduce((s, c) => s + c.approved, 0), count: rest.reduce((s, c) => s + c.count, 0), cls: 'c6' });
 
   root.innerHTML = html`
     <div class="grid grid-tiles">
@@ -1075,14 +1188,15 @@ function drawInsights(a, from, to, parent) {
       <div class="tile"><div class="label">Claims made</div><div class="value num">${t.claims}</div><div class="sub">avg ${money(t.average_claim)} each</div></div>
       <div class="tile"><div class="label">Approval rate</div><div class="value num">${pct(t.approval_rate)}</div><div class="sub">${money(t.rejected)} declined</div></div>
       <div class="tile"><div class="label">${parent ? 'Still to pay' : 'Owed to me'}</div><div class="value num">${money(t.owed)}</div><div class="sub">+ ${money(t.pending)} waiting for approval</div></div>
-      <div class="tile"><div class="label">Biggest category</div><div class="value">${topCat ? `${CAT_EMOJI[topCat.category] || ''} ${topCat.category}` : '–'}</div><div class="sub">${topCat ? `${money(topCat.approved)} · ${Math.round((topCat.approved / (t.approved || 1)) * 100)}% of spending` : ''}</div></div>
+      <div class="tile"><div class="label">Biggest category</div><div class="value with-ico">${topCat ? html`${catIcon(topCat.category, { size: 22 })} ${topCat.category}` : '–'}</div><div class="sub">${topCat ? `${money(topCat.approved)} · ${Math.round((topCat.approved / (t.approved || 1)) * 100)}% of spending` : ''}</div></div>
     </div>
     <div class="grid grid-2 mt" id="chart-grid">
       <section class="card chart-card span-all"><h2>Spending by month</h2><p class="muted small">Approved amounts, by the date the money was spent.</p>
         <div class="chart" id="ch-month"></div>
         ${tableView(['Month', 'Approved', 'Claimed', 'Claims'], months.map((m) => [fmtMonth(m.month, true), money(m.approved), money(m.claimed), m.count]))}</section>
       <section class="card chart-card"><h2>Where the money goes</h2><p class="muted small">Approved spending by category.</p>
-        <div class="chart" id="ch-cat"></div>
+        <div class="donut-wrap"><div class="chart donut-box" id="ch-cat"></div>
+          <ul class="legend-list">${slices.map((c) => html`<li>${raw(swatch(c.cls))}<span class="grow">${c.label}</span><b class="num">${money(c.value)}</b><span class="muted num">${Math.round((c.value / (t.approved || 1)) * 100)}%</span></li>`)}</ul></div>
         ${tableView(['Category', 'Approved', 'Claimed', 'Claims'], a.byCategory.map((c) => [c.category, money(c.approved), money(c.claimed), c.count]))}</section>
       ${showByChild ? html`<section class="card chart-card"><h2>By child</h2><p class="muted small">Approved spending per child.</p>
         <div class="chart" id="ch-child"></div>
@@ -1098,10 +1212,12 @@ function drawInsights(a, from, to, parent) {
       label: fmtMonth(m.month), value: m.approved, tipTitle: fmtMonth(m.month, true),
       tipLines: [`Approved: ${money(m.approved)}`, `Claimed: ${money(m.claimed)}`, `${m.count} claim${m.count === 1 ? '' : 's'}`],
     })), { format: money });
-    barChart($('#ch-cat'), a.byCategory.map((c) => ({
-      label: `${CAT_EMOJI[c.category] || ''} ${c.category}`, value: c.approved,
-      tipLines: [`Approved: ${money(c.approved)}`, `Claimed: ${money(c.claimed)}`, `${c.count} claim${c.count === 1 ? '' : 's'}`, `${Math.round((c.approved / (t.approved || 1)) * 100)}% of spending`],
-    })), { format: money });
+    if (slices.length) {
+      donutChart($('#ch-cat'), slices.map((c) => ({
+        label: c.label, value: c.value, colorClass: c.cls,
+        tipLines: [money(c.value), `${c.count} claim${c.count === 1 ? '' : 's'}`, `${Math.round((c.value / (t.approved || 1)) * 100)}% of spending`],
+      })), { format: money, centerLabel: 'approved' });
+    }
     if (showByChild) {
       barChart($('#ch-child'), a.byChild.map((c) => ({
         label: c.name, value: c.approved, colorClass: childClass(c.child_id),
@@ -1124,35 +1240,37 @@ async function viewFamily() {
   const main = $('#main');
   const kids = fam.members.filter((m) => m.role === 'child');
   const parents = fam.members.filter((m) => m.role === 'parent');
-  const memberRow = (m) => html`<tr data-id="${m.id}" class="${m.active ? '' : 'muted'}">
-    <td><b>${m.name}</b>${m.id === state.me.id ? ' (you)' : ''}${m.active ? '' : ' · inactive'}</td><td>${m.username}</td>
-    <td class="r"><button class="btn small" data-edit="${m.id}">Edit</button>
-    ${m.role === 'child' && m.active ? html` <a class="btn small" href="#/new?child=${m.id}">➕ Claim</a>` : ''}</td></tr>`;
+  const memberRow = (m) => html`<li class="member ${m.active ? '' : 'inactive'}" data-id="${m.id}">
+    <button type="button" class="avatar-btn" data-avatar="${m.id}" title="Change ${m.name}'s avatar">${raw(avatar(m.avatar, { size: 52, label: `${m.name}: ${avatarName(m.avatar)}` }))}<span class="pen">${I('pencil', { size: 12 })}</span></button>
+    <div class="main"><span class="title">${m.name}${m.id === state.me.id ? ' (you)' : ''}</span>
+      <span class="meta">@${m.username}${m.active ? '' : ' · inactive'}</span></div>
+    <div class="row actions"><button class="btn small" data-edit="${m.id}">Edit</button>
+    ${m.role === 'child' && m.active ? html`<a class="btn small" href="#/new?child=${m.id}">${I('plus', { size: 16 })} Claim</a>` : ''}</div></li>`;
   main.innerHTML = html`
-    <div class="page-head"><h1>Family</h1></div>
+    <div class="page-head">${pageTitle('users', 'Family')}</div>
     <div class="grid grid-2">
-      <section class="card"><div class="row between"><h2>Kids</h2><button class="btn primary small" data-add="child">➕ Add a child</button></div>
-        ${kids.length ? html`<table><tbody>${kids.map(memberRow)}</tbody></table>` : html`<p class="muted">No kids yet. Add one so they can start logging claims.</p>`}
+      <section class="card"><div class="row between"><h2>Kids</h2><button class="btn primary small" data-add="child">${I('plus', { size: 16 })} Add a child</button></div>
+        ${kids.length ? html`<ul class="list members">${kids.map(memberRow)}</ul>` : html`<p class="muted">No kids yet. Add one so they can start logging claims.</p>`}
         <p class="hint">Kids log in with their username and a PIN or password you set. Give them the link to this site — it works great on a phone (use “Add to Home Screen”).</p></section>
-      <section class="card"><div class="row between"><h2>Parents</h2><button class="btn small" data-add="parent">➕ Add a parent</button></div>
-        <table><tbody>${parents.map(memberRow)}</tbody></table></section>
+      <section class="card"><div class="row between"><h2>Parents</h2><button class="btn small" data-add="parent">${I('plus', { size: 16 })} Add a parent</button></div>
+        <ul class="list members">${parents.map(memberRow)}</ul></section>
       <section class="card"><h2>Settings</h2>
         <form id="fam-form"><div class="field"><label for="fam-name">Family name</label><input id="fam-name" name="name" value="${fam.name}" maxlength="80"></div>
           <div class="field"><label for="fam-cur">Home currency</label><select id="fam-cur" name="currency" ${raw(fam.has_claims ? 'disabled' : '')}>${state.currencies.map((c) => currencyOption(c, fam.currency))}</select>
             <div class="hint">${fam.has_claims ? 'Locked now there are claims, because all balances are kept in it. Kids can still claim in any currency; it’s converted automatically.'
               : 'Balances and payments are kept in this. Claims can be made in any currency.'}</div></div>
-          <div class="field"><label for="fam-shop">🛒 Shopping list run by</label><select id="fam-shop" name="shopping_approver_id">
+          <div class="field"><label for="fam-shop">Shopping list run by</label><select id="fam-shop" name="shopping_approver_id">
             <option value="">${state.me.shopping.approver_name && !fam.shopping_approver_id ? `Automatic (${state.me.shopping.approver_name})` : 'Any parent'}</option>
             ${parents.filter((m) => m.active).map((m) => html`<option value="${m.id}" ${raw(m.id === fam.shopping_approver_id ? 'selected' : '')}>${m.name}</option>`)}</select>
             <div class="hint">Decides what goes on Mum's Shopping List. Their own items go straight on.</div></div>
           <div class="inline-fields">
-            <div class="field"><label for="fam-cin">🏖️ Cabana check-in</label><select id="fam-cin" name="cabana_check_in">${Array.from({ length: 24 }, (_, h) => html`<option value="${h}" ${raw(h === fam.cabana.check_in ? 'selected' : '')}>${hourName(h)}</option>`)}</select></div>
-            <div class="field"><label for="fam-cout">🏖️ Cabana check-out</label><select id="fam-cout" name="cabana_check_out">${Array.from({ length: 24 }, (_, h) => html`<option value="${h}" ${raw(h === fam.cabana.check_out ? 'selected' : '')}>${hourName(h)}</option>`)}</select></div>
+            <div class="field"><label for="fam-cin">Cabana check-in</label><select id="fam-cin" name="cabana_check_in">${Array.from({ length: 24 }, (_, h) => html`<option value="${h}" ${raw(h === fam.cabana.check_in ? 'selected' : '')}>${hourName(h)}</option>`)}</select></div>
+            <div class="field"><label for="fam-cout">Cabana check-out</label><select id="fam-cout" name="cabana_check_out">${Array.from({ length: 24 }, (_, h) => html`<option value="${h}" ${raw(h === fam.cabana.check_out ? 'selected' : '')}>${hourName(h)}</option>`)}</select></div>
           </div>
           <div class="field"><label for="fam-tz">Time zone</label><select id="fam-tz" name="time_zone">${timeZoneOptions(fam.time_zone)}</select>
             <div class="hint">Used for reminder times and for what counts as “today”.</div></div>
           <button class="btn primary">Save</button></form></section>
-      <section class="card"><h2>🔔 Balance reminders</h2>
+      <section class="card"><h2 class="with-ico">${I('bell')} Balance reminders</h2>
         <p class="small muted">A push notification about money still owed and claims waiting for review. It only goes out if something is outstanding. Parents and kids can each switch reminders off on their own account page.</p>
         <form id="rem-form">
           <div class="field"><label for="rem-freq">How often</label><select id="rem-freq" name="frequency">
@@ -1191,6 +1309,16 @@ async function viewFamily() {
   main.addEventListener('click', (e) => {
     const add = e.target.closest('[data-add]');
     const edit = e.target.closest('[data-edit]');
+    const pickAv = e.target.closest('[data-avatar]');
+    if (pickAv) {
+      const m = fam.members.find((x) => x.id === Number(pickAv.dataset.avatar));
+      avatarPicker(m.name, m.avatar, async (key) => {
+        await PATCH(`/api/members/${m.id}`, { avatar: key });
+        if (m.id === state.me.id) state.me.avatar = key;
+        toast(`${m.name} is now ${/^[aeiou]/i.test(avatarName(key)) ? 'an' : 'a'} ${avatarName(key).toLowerCase()}`);
+        render();
+      });
+    }
     if (add) memberForm({ role: add.dataset.add });
     if (edit) memberForm(fam.members.find((m) => m.id === Number(edit.dataset.edit)));
   });
@@ -1210,12 +1338,12 @@ async function viewFamily() {
 // Bookings: Dad's Taxi and the Cabana
 // ---------------------------------------------------------------------------
 const TAXI_STATUS = {
-  pending: ['pending', '⏳', 'Waiting for Dad'],
-  confirmed: ['approved', '✔', 'Confirmed'],
-  declined: ['rejected', '✖', 'Declined'],
-  cancelled: ['rejected', '⊘', 'Cancelled'],
+  pending: ['pending', 'hourglass', 'Waiting for Dad'],
+  confirmed: ['approved', 'check', 'Confirmed'],
+  declined: ['rejected', 'x', 'Declined'],
+  cancelled: ['rejected', 'circle-x', 'Cancelled'],
 };
-const taxiPill = (s) => { const [cls, icon, label] = TAXI_STATUS[s]; return html`<span class="pill ${cls}"><span aria-hidden="true">${icon}</span>${label}</span>`; };
+const taxiPill = (s) => { const [cls, ico, label] = TAXI_STATUS[s]; return html`<span class="pill ${cls}">${I(ico, { size: 14 })}${label}</span>`; };
 const fmtDay = (iso) => new Date(`${iso.slice(0, 10)}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
 const fmtTime = (iso) => new Date(`${iso.slice(0, 10)}T${iso.slice(11, 16)}:00`).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 const clockName = (hhmm) => new Date(`2000-01-01T${hhmm}:00`).toLocaleTimeString(undefined, { hour: 'numeric', minute: hhmm.endsWith(':00') ? undefined : '2-digit' }).replace(/\s?([ap])\.?m\.?/i, (_, x) => `${x.toLowerCase()}m`);
@@ -1225,13 +1353,13 @@ const addDays = (iso, n) => { const d = new Date(`${iso}T12:00:00`); d.setDate(d
 const personColour = (id) => `who-${((id - 1) % 8) + 1}`;
 
 async function viewTaxi() {
-  $('#main').innerHTML = html`<div class="page-head"><h1>🚕 Dad's Taxi</h1></div><div id="booking-body"><p class="muted">Loading…</p></div><div id="cal-sub"></div>`.s;
+  $('#main').innerHTML = html`<div class="page-head">${pageTitle('car-taxi-front', "Dad's Taxi")}</div><div id="booking-body"><p class="muted">Loading…</p></div><div id="cal-sub"></div>`.s;
   await drawTaxi($('#booking-body'));
   await drawCalendarLink($('#cal-sub'));
 }
 
 async function viewCabana() {
-  $('#main').innerHTML = html`<div class="page-head"><h1>🏖️ The Cabana</h1></div><div id="booking-body"><p class="muted">Loading…</p></div><div id="cal-sub"></div>`.s;
+  $('#main').innerHTML = html`<div class="page-head">${pageTitle('tree-palm', 'The Cabana')}</div><div id="booking-body"><p class="muted">Loading…</p></div><div id="cal-sub"></div>`.s;
   await drawCabana($('#booking-body'));
   await drawCalendarLink($('#cal-sub'));
 }
@@ -1241,11 +1369,11 @@ async function drawCalendarLink(box) {
   const link = await GET('/api/calendar/link');
   const parent = state.me.role === 'parent';
   box.innerHTML = html`<section class="card cal-sub">
-    <h2>📅 Put these in your phone's calendar</h2>
+    <h2 class="with-ico">${I('calendar-plus')} Put these in your phone's calendar</h2>
     <p class="small muted">${parent ? 'All lifts and Cabana stays' : 'Your lifts and everyone’s Cabana stays'} appear in your calendar and update by themselves.</p>
     <div class="row">
-      <a class="btn primary" href="${link.webcal}">📲 Add to iPhone Calendar</a>
-      <button type="button" class="btn" data-copy-cal>Copy link</button>
+      <a class="btn primary" href="${link.webcal}">${I('smartphone', { size: 18 })} Add to iPhone Calendar</a>
+      <button type="button" class="btn" data-copy-cal>${I('copy', { size: 18 })} Copy link</button>
     </div>
     <details class="table-view"><summary>How it works</summary>
       <p class="small">On iPhone, tap <b>Add to iPhone Calendar</b>, then <b>Subscribe</b> and <b>Add</b>. The calendar is called “${state.me.family.name}: Taxi &amp; Cabana” and checks for changes every hour or so. For Google Calendar, copy the link and use <b>Other calendars → From URL</b>.</p>
@@ -1268,15 +1396,15 @@ async function drawTaxi(box) {
   const item = (t) => {
     const mine = !parent && t.child_id === state.me.id;
     const canCancel = parent ? t.status === 'confirmed' : mine && ['pending', 'confirmed'].includes(t.status);
-    return html`<li class="booking"><span class="emoji" aria-hidden="true">🚕</span>
-      <div class="main"><span class="title">${t.from_place} → ${t.to_place}</span>
-        <span class="meta">${t.asap ? `🚨 ASAP · asked ${fmtDay(t.pickup_at)}, ${fmtTime(t.pickup_at)}` : `${fmtDay(t.pickup_at)} · ${fmtTime(t.pickup_at)}`}${t.return_at ? ` · back ${fmtTime(t.return_at)}` : ''}${parent ? ` · ${t.child_name}` : ''}</span>
-        ${t.notes ? html`<span class="meta">📝 ${t.notes}</span>` : ''}
-        ${t.decision_note ? html`<span class="meta">💬 ${t.decided_by_name}: “${t.decision_note}”</span>` : ''}
+    return html`<li class="booking">${parent ? html`<span class="lead">${av(t.child_id, 42)}</span>` : html`<span class="emoji">${I('car-taxi-front')}</span>`}
+      <div class="main"><span class="title">${t.from_place} ${I('arrow-right', { size: 15, cls: 'arrow' })} ${t.to_place}</span>
+        <span class="meta">${t.asap ? html`<b class="asap">${I('zap', { size: 13 })} ASAP</b> · asked ${fmtDay(t.pickup_at)}, ${fmtTime(t.pickup_at)}` : `${fmtDay(t.pickup_at)} · ${fmtTime(t.pickup_at)}`}${t.return_at ? ` · back ${fmtTime(t.return_at)}` : ''}${parent ? ` · ${t.child_name}` : ''}</span>
+        ${t.notes ? html`<span class="meta with-ico">${I('sticky-note', { size: 13 })} ${t.notes}</span>` : ''}
+        ${t.decision_note ? html`<span class="meta with-ico">${I('message-circle', { size: 13 })} ${t.decided_by_name}: “${t.decision_note}”</span>` : ''}
         ${t.status === 'cancelled' && t.cancelled_by_name ? html`<span class="meta">Cancelled by ${t.cancelled_by_name}</span>` : ''}</div>
       <div class="side">${taxiPill(t.status)}</div>
       ${(parent && t.status === 'pending') || canCancel ? html`<div class="row actions">
-          ${parent && t.status === 'pending' ? html`<button class="btn small primary" data-confirm="${t.id}">✔ Confirm</button><button class="btn small" data-decline="${t.id}">✖ Decline</button>` : ''}
+          ${parent && t.status === 'pending' ? html`<button class="btn small primary" data-confirm="${t.id}">${I('check', { size: 16 })} Confirm</button><button class="btn small" data-decline="${t.id}">${I('x', { size: 16 })} Decline</button>` : ''}
           ${canCancel ? html`<button class="btn small danger" data-cancel="${t.id}">Cancel</button>` : ''}
         </div>` : ''}</li>`;
   };
@@ -1289,14 +1417,14 @@ async function drawTaxi(box) {
   const startDay = isoOf(later);
   box.innerHTML = html`
     <div class="grid grid-2">
-      <section class="card"><h2>${parent ? '🚕 Book a lift' : '🚕 Ask Dad for a lift'}</h2>
+      <section class="card"><h2>${parent ? 'Book a lift' : 'Ask Dad for a lift'}</h2>
         <form id="taxi-form" novalidate>
           ${parent ? html`<div class="field"><label for="tx-kid">Who for</label><select id="tx-kid" name="child_id" required>
             ${kids.map((k) => html`<option value="${k.child_id}">${k.name}</option>`)}</select></div>` : ''}
           <div class="field"><span class="label" id="tx-when-label">When</span>
             <div class="segmented" role="group" aria-labelledby="tx-when-label">
-              <button type="button" data-when="asap" aria-pressed="true">🚨 ASAP</button>
-              <button type="button" data-when="later" aria-pressed="false">📅 Date &amp; time</button>
+              <button type="button" data-when="asap" aria-pressed="true">${I('zap', { size: 18 })} ASAP</button>
+              <button type="button" data-when="later" aria-pressed="false">${I('calendar', { size: 18 })} Date &amp; time</button>
             </div></div>
           <div class="inline-fields hidden" id="tx-when-fields">
             <div class="field"><label for="tx-date">Day</label><input id="tx-date" name="date" type="date" min="${todayISO()}" value="${startDay}" required></div>
@@ -1311,7 +1439,7 @@ async function drawTaxi(box) {
           <button class="btn primary">${parent ? 'Book it' : 'Send request'}</button>
         </form></section>
       <section class="card"><h2>Coming up</h2>
-        ${upcoming.length ? html`<ul class="list bookings">${upcoming.map(item)}</ul>` : html`<p class="muted">No lifts booked.</p>`}
+        ${upcoming.length ? html`<ul class="list bookings">${upcoming.map(item)}</ul>` : html`<div class="empty">${emptyBlock('car-taxi-front', 'No lifts booked.')}</div>`}
         ${past.length ? html`<details class="table-view"><summary>Earlier lifts (${past.length})</summary><ul class="list bookings">${past.map(item)}</ul></details>` : ''}
       </section>
     </div>`.s;
@@ -1343,7 +1471,7 @@ async function drawTaxi(box) {
         };
         if (parent) body.child_id = Number(f.child_id);
         await POST('/api/taxi', body);
-        toast(parent ? 'Lift booked' : asap ? 'ASAP request sent to Dad 🚕' : 'Request sent to Dad 🚕');
+        toast(parent ? 'Lift booked' : asap ? 'ASAP request sent to Dad' : 'Request sent to Dad');
         render();
       } catch (err) { $('#tx-err').textContent = err.message; }
     });
@@ -1388,9 +1516,9 @@ async function drawCabana(box) {
   const lateLine = (k) => {
     if (!k.late_status) return '';
     const t = clockName(k.late_checkout);
-    if (k.late_status === 'pending') return html`<span class="meta late pending">⏳ Asked for a late checkout at ${t}, waiting for a parent</span>`;
-    if (k.late_status === 'approved') return html`<span class="meta late ok">😴 Late checkout at ${t}${k.late_note ? ` · “${k.late_note}”` : ''}</span>`;
-    return html`<span class="meta late no">✖ Late checkout at ${t} not approved${k.late_note ? ` · “${k.late_note}”` : ''}</span>`;
+    if (k.late_status === 'pending') return html`<span class="meta late pending">${I('hourglass', { size: 13 })} Asked for a late checkout at ${t}, waiting for a parent</span>`;
+    if (k.late_status === 'approved') return html`<span class="meta late ok">${I('moon', { size: 13 })} Late checkout at ${t}${k.late_note ? ` · “${k.late_note}”` : ''}</span>`;
+    return html`<span class="meta late no">${I('x', { size: 13 })} Late checkout at ${t} not approved${k.late_note ? ` · “${k.late_note}”` : ''}</span>`;
   };
 
   const calendar = () => {
@@ -1417,7 +1545,7 @@ async function drawCabana(box) {
   box.innerHTML = html`
     <div class="grid grid-2">
       <section class="card"><div id="cal-box">${calendar()}</div></section>
-      <section class="card"><h2>🏖️ Book the Cabana</h2>
+      <section class="card"><h2>Book the Cabana</h2>
         <p class="small muted">First come, first served. Check in from ${hourName(times.check_in)}, check out by ${hourName(times.check_out)} the next morning, unless a late checkout is approved.</p>
         <form id="cab-form" novalidate>
           ${parent ? html`<div class="field"><label for="cab-who">Who for</label><select id="cab-who" name="user_id">
@@ -1439,18 +1567,18 @@ async function drawCabana(box) {
           const mine = canCancel(k);
           const askable = mine && k.check_out_at.slice(0, 10) >= todayISO();
           return html`<li class="booking">
-          <span class="emoji ${personColour(k.user_id)}" aria-hidden="true">🏖️</span>
+          <span class="lead">${av(k.user_id, 42)}</span>
           <div class="main"><span class="title">${k.user_name} · ${k.nights} night${k.nights === 1 ? '' : 's'}</span>
             <span class="meta">${stay(k)}</span>${k.note ? html`<span class="meta">${k.note}</span>` : ''}${lateLine(k)}</div>
           <div class="side"></div>
           ${mine ? html`<div class="row actions">
-            ${parent && k.late_status === 'pending' ? html`<button class="btn small primary" data-late-yes="${k.id}">✔ Allow late checkout</button><button class="btn small" data-late-no="${k.id}">✖ No</button>` : ''}
-            ${askable && k.late_status !== 'pending' ? html`<button class="btn small" data-late-ask="${k.id}">😴 ${k.late_status === 'approved' ? 'Change checkout' : parent ? 'Late checkout' : 'Ask for late checkout'}</button>` : ''}
+            ${parent && k.late_status === 'pending' ? html`<button class="btn small primary" data-late-yes="${k.id}">${I('check', { size: 16 })} Allow late checkout</button><button class="btn small" data-late-no="${k.id}">${I('x', { size: 16 })} No</button>` : ''}
+            ${askable && k.late_status !== 'pending' ? html`<button class="btn small" data-late-ask="${k.id}">${I('moon', { size: 16 })} ${k.late_status === 'approved' ? 'Change checkout' : parent ? 'Late checkout' : 'Ask for late checkout'}</button>` : ''}
             ${askable && k.late_status === 'pending' && !parent ? html`<button class="btn small" data-late-ask="${k.id}">Change time</button><button class="btn small" data-late-withdraw="${k.id}">Withdraw request</button>` : ''}
             <button class="btn small danger" data-cancel-cabana="${k.id}">Cancel</button>
           </div>` : ''}</li>`;
         })}</ul>`
-          : html`<p class="muted">Nobody has booked the Cabana yet.</p>`}</section>
+          : html`<div class="empty">${emptyBlock('tree-palm', 'Nobody has booked the Cabana yet.')}</div>`}</section>
     </div>`.s;
 
   const from = $('#cab-from');
@@ -1498,7 +1626,7 @@ async function drawCabana(box) {
         if (!f.check_out_date) throw new Error('Choose the check-out day');
         const late = $('#cab-late-on').checked ? $('#cab-late').value : undefined;
         await POST('/api/cabana', { ...f, late_checkout: late, user_id: f.user_id ? Number(f.user_id) : undefined });
-        toast(late && !parent ? 'Booked 🏖️ Late checkout asked for' : 'The Cabana is booked 🏖️');
+        toast(late && !parent ? 'Booked. Late checkout asked for' : 'The Cabana is booked');
         render();
       } catch (err) { $('#cab-err').textContent = err.message; }
     });
@@ -1570,67 +1698,114 @@ async function viewShopping() {
     const tick = parent && (i.status === 'included' || i.status === 'bought');
     return html`<li class="shop-item ${i.status}">
       ${tick ? html`<label class="tick"><input type="checkbox" data-bought="${i.id}" ${raw(i.status === 'bought' ? 'checked' : '')} aria-label="Got ${i.item}"></label>`
-        : html`<span class="tick-space" aria-hidden="true">${{ pending: '⏳', included: '🛒', bought: '✔', declined: '✖', delivered: '📦' }[i.status]}</span>`}
+        : html`<span class="tick-space">${I({ pending: 'hourglass', included: 'shopping-cart', bought: 'check', declined: 'x', delivered: 'package' }[i.status], { size: 18 })}</span>`}
       <div class="main"><span class="title">${i.item}${qty(i)}${nextOrder(i) ? html` <span class="pill pending">Next order</span>` : ''}</span>
-        <span class="meta">Added by ${by(i)}${i.note ? ` · ${i.note}` : ''}${i.status === 'bought' && i.bought_by_name ? ` · got by ${i.bought_by_name}` : ''}</span>
-        ${i.decision_note ? html`<span class="meta">💬 ${i.decided_by_name}: “${i.decision_note}”</span>` : ''}</div>
+        <span class="meta with-ico">${av(i.added_by, 18)} Added by ${by(i)}${i.note ? ` · ${i.note}` : ''}${i.status === 'bought' && i.bought_by_name ? ` · got by ${i.bought_by_name}` : ''}</span>
+        ${i.decision_note ? html`<span class="meta with-ico">${I('message-circle', { size: 13 })} ${i.decided_by_name}: “${i.decision_note}”</span>` : ''}</div>
       <div class="row actions">
-        ${decider && i.status === 'pending' ? html`<button class="btn small primary" data-include="${i.id}">✔ Add to list</button><button class="btn small" data-decline="${i.id}">✖ Not this time</button>` : ''}
+        ${decider && i.status === 'pending' ? html`<button class="btn small primary" data-include="${i.id}">${I('check', { size: 16 })} Add to list</button><button class="btn small" data-decline="${i.id}">${I('x', { size: 16 })} Not this time</button>` : ''}
         ${decider && i.status === 'declined' ? html`<button class="btn small" data-include="${i.id}">Add after all</button>` : ''}
-        ${canRemove ? html`<button class="btn small danger" data-remove="${i.id}" aria-label="Remove ${i.item}">🗑</button>` : ''}
+        ${canRemove ? html`<button class="btn small danger" data-remove="${i.id}" aria-label="Remove ${i.item}">${I('trash-2', { size: 16 })}</button>` : ''}
       </div></li>`;
   };
-  function shopPlan() {
-    const form = (open) => (decider ? html`<form id="plan-form" class="plan-form ${open ? '' : 'hidden'}" novalidate>
-        <div class="inline-fields">
-          <div class="field"><label for="pl-order">🗓️ Order by</label><input id="pl-order" name="order_by" type="date" min="${today}" value="${plan.delivered ? '' : plan.order_by || ''}"></div>
-          <div class="field"><label for="pl-deliv">🚚 Delivery</label><input id="pl-deliv" name="delivery" type="date" min="${today}" value="${plan.delivered ? '' : plan.delivery || ''}" required></div>
-        </div>
-        <p class="error-text" id="pl-err"></p>
-        <div class="row"><button class="btn primary">Save dates</button>${plan.delivery && !plan.delivered ? html`<button type="button" class="btn" data-plan-clear>Clear dates</button>` : ''}</div>
-      </form>` : '');
-    if (!plan.delivery) {
-      return html`<h2>🗓️ Next shop</h2><p class="muted">${decider ? 'Set the order-by and delivery dates so everyone knows when to add things.' : `${who} hasn’t set the next shop yet.`}</p>${form(true)}`;
+  // The next delivery: a banner for everyone, and a tap-a-day calendar for whoever runs the list.
+  let pickDay = plan.delivered ? '' : plan.delivery || '';
+  let pickMonth = (pickDay || today).slice(0, 7);
+  const times = [];
+  for (let h = 6; h <= 21; h++) for (const m of ['00', '30']) times.push(`${String(h).padStart(2, '0')}:${m}`);
+  const longDay = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
+  const until = (iso) => {
+    const n = Math.round((Date.parse(`${iso}T12:00:00`) - Date.parse(`${today}T12:00:00`)) / 864e5);
+    return n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : `In ${n} days`;
+  };
+  function pickerCalendar() {
+    const first = new Date(`${pickMonth}-01T12:00:00`);
+    const pad = (first.getDay() + 6) % 7;
+    const days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+    const cells = [];
+    for (let i = 0; i < pad; i++) cells.push(html`<span></span>`);
+    for (let d = 1; d <= days; d++) {
+      const iso = `${pickMonth}-${String(d).padStart(2, '0')}`;
+      cells.push(html`<button type="button" class="pick-day ${iso === today ? 'today' : ''}" data-pickday="${iso}" aria-pressed="${iso === pickDay}"
+        ${raw(iso < today ? 'disabled' : '')} aria-label="${longDay(iso)}">${d}</button>`);
     }
-    if (plan.delivered) {
-      return html`<h2>📦 Delivered ${fmtDay(plan.delivery)}</h2><p class="muted">${decider ? 'Set the dates for the next shop.' : `${who} will set the dates for the next shop.`}</p>${form(true)}`;
-    }
-    const dates = html`<div class="plan-dates">${plan.order_by ? html`<div><span class="muted">🗓️ Order by</span><b>${fmtDay(plan.order_by)}</b></div>` : ''}<div><span class="muted">🚚 Delivery</span><b>${fmtDay(plan.delivery)}</b></div></div>`;
-    const status = orderClosed ? 'Order placed. Anything added now goes in the next order.'
-      : plan.order_by ? (plan.order_by === today ? 'Last day to add things for this order!' : `Add what you need by ${fmtDay(plan.order_by)}.`) : 'Add what you need before delivery.';
-    return html`<div class="row between"><h2>🗓️ Next shop</h2>${decider ? html`<button type="button" class="btn small" data-plan-edit>Change dates</button>` : ''}</div>
-      ${dates}<p class="small ${orderClosed ? 'muted' : ''}">${status}</p>${form(false)}`;
+    const canBack = pickMonth > today.slice(0, 7);
+    return html`<div class="cal-head"><button type="button" class="btn small icon-only" data-pickmonth="-1" aria-label="Previous month" ${raw(canBack ? '' : 'disabled')}>‹</button>
+        <h3>${first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</h3>
+        <button type="button" class="btn small icon-only" data-pickmonth="1" aria-label="Next month">›</button></div>
+      <div class="pick-cal">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d) => html`<span class="dow">${d}</span>`)}${cells}</div>`;
   }
-  const section = (title, list, extra = '') => (list.length ? html`<section class="card"><div class="row between"><h2>${title}</h2>${raw(extra)}</div><ul class="list shop-list">${list.map(row)}</ul></section>` : '');
+  function shopPlan() {
+    const set = plan.delivery && !plan.delivered;
+    const banner = set ? html`<div class="delivery-banner">
+        <span class="delivery-ico">${I('truck', { size: 26 })}</span>
+        <div class="grow"><span class="eyebrow">Shopping arrives</span>
+          <strong class="delivery-day">${longDay(plan.delivery)}</strong>
+          <span class="delivery-time">${plan.delivery_time ? clockName(plan.delivery_time) : 'Time to be confirmed'} · ${until(plan.delivery)}</span>
+          ${plan.order_by && !orderClosed ? html`<span class="small">Add things by ${fmtDay(plan.order_by)}</span>` : ''}</div>
+        ${decider ? html`<button type="button" class="btn small" data-plan-edit>${I('pencil', { size: 16 })} Change</button>` : ''}</div>`
+      : html`<div class="delivery-banner empty-plan"><span class="delivery-ico">${I('truck', { size: 26 })}</span>
+        <div class="grow">${plan.delivered ? html`<span class="eyebrow">Delivered ${fmtDay(plan.delivery)}</span>` : ''}
+          <strong>${decider ? 'When is the next shopping coming?' : `${who} hasn’t set the next delivery yet`}</strong>
+          ${decider ? html`<span class="small muted">Tap the day below, choose the time and save. Everyone gets told.</span>` : html`<span class="small muted">Keep adding what you need. It’ll show here once it’s booked.</span>`}</div></div>`;
+    if (!decider) return banner;
+    return html`${banner}
+      <form id="plan-form" class="plan-form ${set ? 'hidden' : ''}" novalidate>
+        <div id="pick-cal-box">${pickerCalendar()}</div>
+        <div class="inline-fields"><div class="field"><label for="pl-time">Arriving at</label><select id="pl-time">
+          <option value="">No set time</option>${times.map((t) => html`<option value="${t}" ${raw(t === (plan.delivered ? '' : plan.delivery_time) ? 'selected' : '')}>${clockName(t)}</option>`)}</select></div></div>
+        <p class="hint" id="pl-picked">${pickDay ? `Delivery ${longDay(pickDay)}` : 'Tap a day to choose it.'}</p>
+        <p class="error-text" id="pl-err"></p>
+        <div class="row"><button class="btn primary">${I('check', { size: 18 })} Save delivery</button>
+          ${set ? html`<button type="button" class="btn" data-plan-cancel>Cancel</button><button type="button" class="btn danger" data-plan-clear>Clear</button>` : ''}</div>
+      </form>`;
+  }
+  const section = (ico, title, list, extra = '') => (list.length ? html`<section class="card"><div class="row between"><h2 class="with-ico">${I(ico)} ${title}</h2>${raw(extra)}</div><ul class="list shop-list">${list.map(row)}</ul></section>` : '');
   main.innerHTML = html`
-    <div class="page-head"><h1>🛒 Mum's Shopping List</h1></div>
+    <div class="page-head">${pageTitle('shopping-cart', "Mum's Shopping List")}</div>
     <section class="card shop-plan">${shopPlan()}</section>
     <section class="card">
       <form id="shop-form" class="shop-add" novalidate>
         <div class="field grow"><label for="sh-item">What do you need?</label><input id="sh-item" name="item" maxlength="80" placeholder="e.g. Cereal" required autocomplete="off"></div>
         <div class="field qty-field"><label for="sh-qty">How many <span class="muted">(optional)</span></label><input id="sh-qty" name="quantity" maxlength="30" placeholder="e.g. 2 boxes" autocomplete="off"></div>
         <div class="field grow"><label for="sh-note">Note <span class="muted">(optional)</span></label><input id="sh-note" name="note" maxlength="200" placeholder="e.g. The honey one" autocomplete="off"></div>
-        <button class="btn primary">Add</button>
+        <button class="btn primary">${I('plus', { size: 18 })} Add</button>
       </form>
       <p class="error-text" id="sh-err"></p>
       <p class="hint">${decider ? 'Things you add go straight on the list. You decide what goes on from everyone else.' : `${who} decides whether each item makes it onto the list.`}</p>
     </section>
-    ${section(decider ? `⏳ Waiting for you (${groups.pending.length})` : `⏳ Waiting for ${who}`, groups.pending)}
-    ${groups.included.length ? section(`🛒 On the list (${groups.included.length})`, groups.included) : html`<section class="card empty"><div class="big">🛒</div><p>Nothing on the list yet.</p></section>`}
-    ${section('✔ Got it', groups.bought, parent ? html`<button class="btn small" data-clear>Clear ticked items</button>`.s : '')}
-    ${deliveredOn.map((d, n) => section(`📦 Delivered ${fmtDay(d)}`, groups.delivered.filter((i) => i.delivered_on === d),
+    ${section('hourglass', decider ? `Waiting for you (${groups.pending.length})` : `Waiting for ${who}`, groups.pending)}
+    ${groups.included.length ? section('shopping-cart', `On the list (${groups.included.length})`, groups.included) : html`<section class="card empty">${emptyBlock('shopping-cart', 'Nothing on the list yet.')}</section>`}
+    ${section('check', 'Got it', groups.bought, parent ? html`<button class="btn small" data-clear>Clear ticked items</button>`.s : '')}
+    ${deliveredOn.map((d, n) => section('package', `Delivered ${fmtDay(d)}`, groups.delivered.filter((i) => i.delivered_on === d),
     parent && n === 0 ? html`<button class="btn small" data-clear-delivered>Clear delivered</button>`.s : ''))}
-    ${groups.declined.length ? html`<details class="card shop-declined"><summary><h2>✖ Not this time (${groups.declined.length})</h2></summary><ul class="list shop-list">${groups.declined.map(row)}</ul></details>` : ''}`.s;
+    ${groups.declined.length ? html`<details class="card shop-declined"><summary><h2 class="with-ico">${I('x')} Not this time (${groups.declined.length})</h2></summary><ul class="list shop-list">${groups.declined.map(row)}</ul></details>` : ''}`.s;
 
-  $('[data-plan-edit]', main)?.addEventListener('click', (e) => { $('#plan-form').classList.toggle('hidden'); e.target.remove(); });
+  $('[data-plan-edit]', main)?.addEventListener('click', () => { $('#plan-form').classList.remove('hidden'); $('.delivery-banner', main).classList.add('editing'); });
+  $('[data-plan-cancel]', main)?.addEventListener('click', () => { $('#plan-form').classList.add('hidden'); $('.delivery-banner', main).classList.remove('editing'); });
+  $('#plan-form', main)?.addEventListener('click', (e) => {
+    const day = e.target.closest('[data-pickday]');
+    const nav = e.target.closest('[data-pickmonth]');
+    if (day) {
+      pickDay = day.dataset.pickday;
+      $$('[data-pickday]', main).forEach((b) => b.setAttribute('aria-pressed', String(b === day)));
+      $('#pl-picked').textContent = `Delivery ${longDay(pickDay)}`;
+      $('#pl-err').textContent = '';
+    }
+    if (nav) {
+      const d = new Date(`${pickMonth}-15T12:00:00`);
+      d.setMonth(d.getMonth() + Number(nav.dataset.pickmonth));
+      pickMonth = isoOf(d).slice(0, 7);
+      $('#pick-cal-box').innerHTML = pickerCalendar().s;
+    }
+  });
   $('#plan-form', main)?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const f = Object.fromEntries(new FormData(e.target));
     await busy(e.submitter, async () => {
       try {
-        if (!f.delivery) throw new Error('Choose the delivery date');
-        await api('PUT', '/api/shopping/schedule', f);
-        toast('Shop dates saved. Everyone’s been told 🛒'); render();
+        if (!pickDay) throw new Error('Tap the day the shopping is coming');
+        await api('PUT', '/api/shopping/schedule', { delivery: pickDay, delivery_time: $('#pl-time').value || undefined });
+        toast('Delivery saved. Everyone’s been told'); render();
       } catch (err) { $('#pl-err').textContent = err.message; }
     });
   });
@@ -1644,7 +1819,7 @@ async function viewShopping() {
       try {
         if (!f.item.trim()) throw new Error('Type what you need');
         const r = await POST('/api/shopping', f);
-        toast(r.status === 'included' ? `${r.item} added to the list` : `${r.item} sent to ${who} 🛒`);
+        toast(r.status === 'included' ? `${r.item} added to the list` : `${r.item} sent to ${who}`);
         await render();
         $('#sh-item')?.focus();
       } catch (err) { $('#sh-err').textContent = err.message; }
@@ -1689,12 +1864,31 @@ function timeZoneOptions(current) {
   return zones.map((z) => html`<option value="${z}" ${raw(z === current ? 'selected' : '')}>${z.replace(/_/g, ' ')}</option>`);
 }
 
+/** A grid of animals to pick from. */
+function avatarGrid(selected, labelledBy) {
+  return html`<div class="avatar-grid" role="group" aria-labelledby="${labelledBy}">${AVATAR_KEYS.map((k) => html`<button type="button" class="avatar-pick" data-pick="${k}" aria-pressed="${k === selected}">
+    ${raw(avatar(k, { size: 56 }))}<span>${avatarName(k)}</span></button>`)}</div>`;
+}
+function wireAvatarGrid(root, onPick) {
+  root.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-pick]');
+    if (!b) return;
+    $$('[data-pick]', b.parentElement).forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    if (onPick) await busy(b, () => onPick(b.dataset.pick));
+  });
+}
+function avatarPicker(name, current, onPick) {
+  const m = modal(html`${modalHead(`Choose ${name}'s avatar`)}<p class="muted small">Tap an animal.</p>${avatarGrid(current, 'pick-h')}`.s);
+  wireAvatarGrid(m.root, async (key) => { await onPick(key); m.close(); });
+}
+
 function memberForm(m) {
   const isNew = !m.id;
   const kid = m.role === 'child';
   const modalRef = modal(html`${modalHead(isNew ? `Add a ${kid ? 'child' : 'parent'}` : `Edit ${m.name}`)}
     <form id="member-form" novalidate>
       <div class="field"><label for="m-name">Name</label><input id="m-name" name="name" value="${m.name || ''}" maxlength="60" required></div>
+      ${isNew ? html`<div class="field"><span class="label" id="m-av-label">Avatar <span class="muted">(optional, you can change it later)</span></span>${avatarGrid('', 'm-av-label')}</div>` : ''}
       <div class="field"><label for="m-user">Username</label><input id="m-user" name="username" value="${m.username || ''}" autocapitalize="none" required><div class="hint">What they type to log in. Letters and numbers, no spaces.</div></div>
       <div class="field"><label for="m-pw">${isNew ? (kid ? 'PIN or password' : 'Password') : 'New password'}</label>
         <input id="m-pw" name="password" type="text" autocomplete="off" ${raw(kid ? 'inputmode="numeric"' : '')} placeholder="${isNew ? '' : 'Leave blank to keep the current one'}">
@@ -1703,10 +1897,12 @@ function memberForm(m) {
       <p class="error-text" id="m-err"></p>
       <button class="btn primary">${isNew ? 'Add' : 'Save'}</button>
     </form>`.s);
+  wireAvatarGrid(modalRef.root);
   $('#member-form', modalRef.root).addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
     const body = { name: f.get('name'), username: f.get('username') };
+    const chosen = $('.avatar-grid [aria-pressed="true"]', modalRef.root)?.dataset.pick;
     if (!isNew && m.id !== state.me.id) body.active = f.get('active') === 'on';
     await busy(e.submitter, async () => {
       try {
@@ -1714,7 +1910,10 @@ function memberForm(m) {
           checkPassword(f.get('password'), m.role);
           body.password = await newCredential(f.get('password'));
         }
-        if (isNew) await POST('/api/members', { ...body, role: m.role });
+        if (isNew) {
+          const made = await POST('/api/members', { ...body, role: m.role });
+          if (chosen) await PATCH(`/api/members/${made.id}`, { avatar: chosen });
+        }
         else await PATCH(`/api/members/${m.id}`, body);
         modalRef.close();
         toast(isNew ? `${body.name} added` : 'Saved');
@@ -1727,8 +1926,12 @@ function memberForm(m) {
 
 async function viewAccount() {
   $('#main').innerHTML = html`
-    <div class="page-head"><h1>My account</h1></div>
-    <div class="card"><p><b>${state.me.name}</b> · username <b>${state.me.username}</b> · ${state.me.role === 'parent' ? 'Parent' : 'Child'}</p>
+    <div class="page-head">${pageTitle('user-round', 'My account')}<span class="spacer"></span>
+      <button class="btn" data-logout>${I('log-out', { size: 18 })} Log out</button></div>
+    <div class="card me-card">${raw(avatar(state.me.avatar, { size: 72 }))}
+      <div class="grow"><h2>${state.me.name}</h2><p class="muted">@${state.me.username} · ${state.me.role === 'parent' ? 'Parent' : 'Kid'} · ${avatarName(state.me.avatar)}</p></div></div>
+    <div class="card"><h2 id="av-label">My avatar</h2>${avatarGrid(state.me.avatar, 'av-label')}</div>
+    <div class="card">
       <h2>Change ${state.me.role === 'child' ? 'PIN / password' : 'password'}</h2>
       <form id="pw-form" novalidate>
         <div class="field"><label for="cur-pw">Current</label><input id="cur-pw" name="current" type="password" autocomplete="current-password"></div>
@@ -1736,8 +1939,15 @@ async function viewAccount() {
         <p class="error-text" id="err"></p>
         <button class="btn primary">Change</button>
       </form></div>
-    <div class="card" id="notif-card"><h2>🔔 Notifications</h2><p class="muted">Loading…</p></div>`.s;
+    <div class="card" id="notif-card"><h2 class="with-ico">${I('bell')} Notifications</h2><p class="muted">Loading…</p></div>`.s;
   drawNotificationSettings();
+  $('[data-logout]').addEventListener('click', (e) => busy(e.currentTarget, logout));
+  wireAvatarGrid($('#main'), async (key) => {
+    const r = await PATCH('/api/me', { avatar: key });
+    state.me = r.me;
+    toast(`You're now ${/^[aeiou]/i.test(avatarName(key)) ? 'an' : 'a'} ${avatarName(key).toLowerCase()}`);
+    render();
+  });
   $('#pw-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     await busy(e.submitter, async () => {
@@ -1774,11 +1984,11 @@ async function drawNotificationSettings() {
   } else if (Notification.permission === 'denied') {
     deviceStatus = html`<p>Notifications are <b>blocked</b> for this site. Allow them in your browser or phone settings, then reload.</p>`;
   } else {
-    deviceStatus = html`<div class="row"><span class="pill ${on ? 'paid' : 'pending'}">${on ? '✔ On for this device' : 'Off for this device'}</span>
+    deviceStatus = html`<div class="row"><span class="pill ${on ? 'paid' : 'pending'}">${on ? html`${I('check', { size: 14 })} On for this device` : 'Off for this device'}</span>
       ${on ? html`<button class="btn small" data-push="test">Send a test</button><button class="btn small danger" data-push="off">Turn off here</button>`
-        : html`<button class="btn primary" data-push="on">🔔 Turn on for this device</button>`}</div>`;
+        : html`<button class="btn primary" data-push="on">${I('bell', { size: 18 })} Turn on for this device</button>`}</div>`;
   }
-  card.innerHTML = html`<h2>🔔 Notifications</h2>${deviceStatus}
+  card.innerHTML = html`<h2 class="with-ico">${I('bell')} Notifications</h2>${deviceStatus}
     <p class="small muted">${cfg.devices ? `You have notifications on ${cfg.devices} device${cfg.devices === 1 ? '' : 's'}.` : 'No devices set up yet.'} Turn them on separately on each phone or computer you use.</p>
     <h3>Tell me about</h3>
     <div id="prefs">${kinds.map(([k, label]) => html`<label class="check"><input type="checkbox" data-pref="${k}" ${raw(cfg.prefs[k] ? 'checked' : '')}> ${label}</label>`)}</div>`.s;
@@ -1786,7 +1996,7 @@ async function drawNotificationSettings() {
     const btn = e.target.closest('[data-push]');
     if (!btn) return;
     await busy(btn, async () => {
-      if (btn.dataset.push === 'on') { await enablePush(); toast('Notifications are on 🔔'); }
+      if (btn.dataset.push === 'on') { await enablePush(); toast('Notifications are on'); }
       if (btn.dataset.push === 'off') { await disablePush(); toast('Notifications off for this device'); }
       if (btn.dataset.push === 'test') { await POST('/api/push/test'); toast('Sent. It should pop up in a moment.'); return; }
       await drawNotificationSettings();

@@ -22,11 +22,19 @@ test('Shopping list order-by and delivery dates', async (t) => {
   assert.equal((await mel.put('/api/shopping/schedule', { order_by: '2030-03-06', delivery: '2030-03-05' })).status, 400);
   assert.equal((await mel.put('/api/shopping/schedule', { order_by: '2030-02-20', delivery: '2030-02-25' })).status, 400, 'past delivery');
   let r = await mel.put('/api/shopping/schedule', { order_by: '2030-03-03', delivery: '2030-03-05' });
-  assert.deepEqual(r.body, { order_by: '2030-03-03', delivery: '2030-03-05' });
+  assert.deepEqual(r.body, { order_by: '2030-03-03', delivery: '2030-03-05', delivery_time: null });
   await settle();
   assert.equal(sent.at(-1).to, 'https://push.example/amy');
-  assert.match(sent.at(-1).title, /Next shop: delivery Tue,? 5 Mar/);
+  assert.match(sent.at(-1).title, /Shopping arrives Tue,? 5 Mar$/);
   assert.match(sent.at(-1).body, /Add anything you need by Sun,? 3 Mar/);
+  // Mum can pick just the delivery day and time, with no order-by date.
+  r = await mel.put('/api/shopping/schedule', { delivery: '2030-03-05', delivery_time: '10:30' });
+  assert.deepEqual(r.body, { order_by: null, delivery: '2030-03-05', delivery_time: '10:30' });
+  await settle();
+  assert.match(sent.at(-1).title, /Shopping arrives Tue,? 5 Mar, 10:30\s?am/);
+  assert.equal((await mel.put('/api/shopping/schedule', { delivery: '2030-03-05', delivery_time: '25:00' })).status, 400);
+  assert.equal((await amy.get('/api/me')).body.me.shopping.delivery_time, '10:30');
+  r = await mel.put('/api/shopping/schedule', { order_by: '2030-03-03', delivery: '2030-03-05' });
   const s = (await amy.get('/api/me')).body.me.shopping;
   assert.equal(s.order_by, '2030-03-03');
   assert.equal(s.delivery, '2030-03-05');
@@ -79,5 +87,5 @@ test('Shopping list order-by and delivery dates', async (t) => {
   assert.equal((await amy.post('/api/shopping/clear-delivered')).status, 403);
   assert.ok((await dad.post('/api/shopping/clear-delivered')).body.removed >= 2);
   // Dates can be cleared
-  assert.deepEqual((await mel.put('/api/shopping/schedule', {})).body, { order_by: null, delivery: null });
+  assert.deepEqual((await mel.put('/api/shopping/schedule', {})).body, { order_by: null, delivery: null, delivery_time: null });
 });

@@ -34,10 +34,10 @@ if (!remote) {
     await call(username, 'POST', '/api/login', { username, key: await deriveKey(password, salt, iterations) });
   };
   await call('dad', 'POST', '/api/setup', {
-    familyName: 'The Demo Family', name: 'Dad', username: 'dad', currency: 'AUD', timeZone: 'Australia/Sydney',
+    familyName: 'The Demo Family', name: 'Dave', username: 'dad', currency: 'AUD', timeZone: 'Australia/Sydney',
     password: await newCredential('password123'),
   });
-  const kids = [['Amy', 'amy', '1111'], ['Ben', 'ben', '2222'], ['Cleo', 'cleo', '3333']];
+  const kids = [['Lana', 'lana', '1111'], ['Izzy', 'izzy', '2222'], ['Sam', 'sam', '3333']];
   for (const [name, username, pw] of kids) {
     await call('dad', 'POST', '/api/members', { role: 'child', name, username, password: await newCredential(pw) });
     await login(username, pw);
@@ -87,15 +87,15 @@ if (!remote) {
   // Bookings: a few lifts for Dad's Taxi and some Cabana stays.
   const day = (n) => { const d = new Date(now.getTime() + n * 864e5); return new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
   const lift = async (kid, n, time, from, to, extra = {}) => call(kid, 'POST', '/api/taxi', { pickup_at: `${day(n)}T${time}`, from_place: from, to_place: to, ...extra });
-  const l1 = await lift('amy', 1, '16:30', 'School', 'Netball practice', { return_at: `${day(1)}T18:00` });
-  await lift('ben', 2, '19:00', 'Home', "Josh's house", { notes: 'Sleepover, back tomorrow' });
-  const l3 = await lift('cleo', 3, '09:15', 'Home', 'Swimming pool');
-  await call('ben', 'POST', '/api/taxi', { asap: true, from_place: 'Train station', to_place: 'Home', notes: 'Missed the bus' });
+  const l1 = await lift('lana', 1, '16:30', 'School', 'Netball practice', { return_at: `${day(1)}T18:00` });
+  await lift('izzy', 2, '19:00', 'Home', "Josh's house", { notes: 'Sleepover, back tomorrow' });
+  const l3 = await lift('sam', 3, '09:15', 'Home', 'Swimming pool');
+  await call('izzy', 'POST', '/api/taxi', { asap: true, from_place: 'Train station', to_place: 'Home', notes: 'Missed the bus' });
   await call('dad', 'POST', `/api/taxi/${l1.id}/decision`, { decision: 'confirm', note: "I'll be at the side gate" });
   await call('dad', 'POST', `/api/taxi/${l3.id}/decision`, { decision: 'decline', note: 'Mum can take you this time' });
-  await call('amy', 'POST', '/api/cabana', { start_date: day(4), end_date: day(6), note: 'Sleepover with Mia', late_checkout: '11:00' });
-  await call('ben', 'POST', '/api/cabana', { start_date: day(9), end_date: day(9), note: 'Gaming day' });
-  await call('cleo', 'POST', '/api/cabana', { start_date: day(13), end_date: day(16), note: 'Cousins visiting' });
+  await call('lana', 'POST', '/api/cabana', { start_date: day(4), end_date: day(6), note: 'Sleepover with Mia', late_checkout: '11:00' });
+  await call('izzy', 'POST', '/api/cabana', { start_date: day(9), end_date: day(9), note: 'Gaming day' });
+  await call('sam', 'POST', '/api/cabana', { start_date: day(13), end_date: day(16), note: 'Cousins visiting' });
 
   // Mum's Shopping List: Mel runs it.
   await call('dad', 'POST', '/api/members', { role: 'parent', name: 'Mel', username: 'mel', password: await newCredential('password123') });
@@ -103,16 +103,16 @@ if (!remote) {
   const shop = async (who, item, extra = {}) => call(who, 'POST', '/api/shopping', { item, ...extra });
   await shop('mel', 'Milk', { quantity: '2L' });
   await shop('mel', 'Bread');
-  const cereal = await shop('amy', 'Coco Pops', { note: 'The big box' });
-  await shop('ben', 'Muesli bars', { quantity: '2 boxes', note: 'For school lunches' });
+  const cereal = await shop('lana', 'Coco Pops', { note: 'The big box' });
+  await shop('izzy', 'Muesli bars', { quantity: '2 boxes', note: 'For school lunches' });
   await shop('dad', 'Coffee beans');
-  const lollies = await shop('cleo', 'Lollies');
-  await shop('cleo', 'Shampoo', { note: 'The green one' });
+  const lollies = await shop('sam', 'Lollies');
+  await shop('sam', 'Shampoo', { note: 'The green one' });
   await call('mel', 'POST', `/api/shopping/${cereal.id}/decision`, { decision: 'include' });
   await call('mel', 'POST', `/api/shopping/${lollies.id}/decision`, { decision: 'decline', note: 'Maybe on the weekend' });
-  await call('mel', 'PUT', '/api/shopping/schedule', { order_by: day(2), delivery: day(4) });
+  await call('mel', 'PUT', '/api/shopping/schedule', { delivery: day(4), delivery_time: '10:30' });
 
   local?.db.close();
   console.log(`Demo data written to ${remote || dataDir}`);
-  console.log('Log in as dad or mel / password123, or amy / 1111, ben / 2222, cleo / 3333');
+  console.log('Log in as dad or mel / password123, or lana / 1111, izzy / 2222, sam / 3333');
 })().catch((e) => { console.error(e); process.exit(1); });

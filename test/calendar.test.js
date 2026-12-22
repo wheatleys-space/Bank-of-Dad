@@ -40,12 +40,12 @@ test('ASAP lifts and the Taxi & Cabana calendar feed', async (t) => {
   assert.match(ics, /X-WR-CALNAME:Wheatley: Taxi & Cabana/);
   // Sydney is UTC+11 in January: 4:30pm local = 05:30Z
   assert.match(ics, /DTSTART:20300115T053000Z/);
-  assert.match(ics, /SUMMARY:🚕 School → Netball\\, Court 2/);
-  assert.match(ics, /SUMMARY:🚕 Netball\\, Court 2 → School/, 'return trip');
-  assert.match(ics, /SUMMARY:⏳ 🚕 ASAP: Library → Home/);
+  assert.match(ics, /SUMMARY:School → Netball\\, Court 2/);
+  assert.match(ics, /SUMMARY:Netball\\, Court 2 → School/, 'return trip');
+  assert.match(ics, /SUMMARY:ASAP: Library → Home.*\(waiting\)/);
   assert.match(ics, /STATUS:TENTATIVE/);
   // Cabana: 6pm on the 20th (07:00Z) to 8am on the 22nd (21:00Z on the 21st)
-  assert.match(ics, /SUMMARY:🏖️ Cabana: Ben/);
+  assert.match(ics, /SUMMARY:Cabana: Ben/);
   assert.match(ics, /DTSTART:20300120T070000Z\r\nDTEND:20300121T210000Z/);
   assert.ok(!ics.includes('Footy'), "kids don't see each other's lifts");
   for (const line of ics.split('\r\n')) assert.ok(new TextEncoder().encode(line).length <= 75 * 2, 'lines are folded');

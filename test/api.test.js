@@ -151,3 +151,38 @@ test('Cloudflare static headers match the app\'s security headers', async () => 
   const file = fs.readFileSync(new URL('../public/_headers', import.meta.url), 'utf8');
   for (const [k, v] of Object.entries(SECURITY_HEADERS)) assert.ok(file.includes(`  ${k}: ${v}\n`), `${k} missing or different in public/_headers`);
 });
+
+test('avatars default by name, can be changed, and show in the people list and activity', async (t) => {
+  const { app } = makeApp(t);
+  const api = client(app);
+  await api.setup({ familyName: 'W', currency: 'AUD', name: 'Dave', username: 'dave', password: 'password123' });
+  const mel = (await api.addMember({ role: 'parent', name: 'Mel', username: 'mel', password: 'password123' })).body;
+  await api.addMember({ role: 'child', name: 'Lana', username: 'lana', password: '1111' });
+  const izzy = (await api.addMember({ role: 'child', name: 'Izzy', username: 'izzy', password: '2222' })).body;
+  await api.addMember({ role: 'child', name: 'Sam', username: 'sam', password: '3333' });
+  const people = (await api.get('/api/people')).body;
+  const byName = Object.fromEntries(people.map((p) => [p.name, p.avatar]));
+  assert.equal(byName.Mel, 'giraffe');
+  assert.equal(byName.Dave, 'elephant');
+  assert.equal(byName.Lana, 'koala');
+  assert.equal(byName.Izzy, 'rabbit');
+  assert.ok(['fox', 'panda', 'lion', 'bear'].includes(byName.Sam));
+  assert.equal((await api.get('/api/me')).body.me.avatar, 'elephant');
+
+  // A parent changes someone's avatar; anyone changes their own; nonsense is refused.
+  assert.equal((await api.patch(`/api/members/${mel.id}`, { avatar: 'panda' })).status, 200);
+  assert.equal((await api.patch('/api/me', { avatar: 'lion' })).body.me.avatar, 'lion');
+  assert.equal((await api.patch('/api/me', { avatar: 'dragon' })).status, 400);
+  assert.equal((await api.get('/api/people')).body.find((p) => p.name === 'Mel').avatar, 'panda');
+
+  // Activity: Izzy's claim shows for parents and for Izzy, not for Lana.
+  await api.login('izzy', '2222');
+  await api.post('/api/expenses', { description: 'Bus fare', amount: 3.5, category: 'Transport', spent_on: '2026-12-01' });
+  const mine = (await api.get('/api/activity')).body;
+  assert.equal(mine[0].kind, 'claim');
+  assert.equal(mine[0].actor_id, izzy.id);
+  await api.login('lana', '1111');
+  assert.equal((await api.get('/api/activity')).body.filter((a) => a.kind === 'claim').length, 0);
+  await api.login('dave', 'password123');
+  assert.equal((await api.get('/api/activity')).body[0].what, 'Bus fare');
+});

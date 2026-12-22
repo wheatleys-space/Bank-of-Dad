@@ -30,7 +30,7 @@ test("Mum's Shopping List", async (t) => {
   const timtams = r.body;
   await settle();
   assert.deepEqual(sent.map((s) => s.to), ['https://push.example/mel']);
-  assert.equal(sent[0].title, '🛒 Amy added to the shopping list');
+  assert.equal(sent[0].title, 'Amy added to the shopping list');
   assert.equal(sent[0].body, 'Tim Tams (2 packs) · Double coat please');
   assert.equal((await amy.post('/api/shopping', { item: 'tim tams' })).status, 409, 'no duplicates');
   assert.equal((await amy.post('/api/shopping', { item: '' })).status, 400);
@@ -52,12 +52,12 @@ test("Mum's Shopping List", async (t) => {
   assert.equal(r.body.status, 'declined');
   await settle();
   assert.equal(sent.at(-1).to, 'https://push.example/amy');
-  assert.equal(sent.at(-1).title, '🛒 Not this time: Tim Tams');
+  assert.equal(sent.at(-1).title, 'Not this time: Tim Tams');
   assert.equal(sent.at(-1).body, 'Still some in the pantry');
   r = await mel.post(`/api/shopping/${timtams.id}/decision`, { decision: 'include' });
   assert.equal(r.body.status, 'included', 'Mel can change her mind');
   await settle();
-  assert.equal(sent.at(-1).title, '🛒 Mel added Tim Tams to the shop');
+  assert.equal(sent.at(-1).title, 'Mel added Tim Tams to the shop');
 
   // Everyone sees the same list
   const list = (await amy.get('/api/shopping')).body;

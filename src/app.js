@@ -139,8 +139,8 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     const token = getCookie(c, COOKIE);
     c.set('token', token);
     c.set('user', token ? await one(`
-      SELECT u.id, u.family_id, u.role, u.name, u.username, u.last_currency,
-             f.name AS family_name, f.currency, f.time_zone, f.shopping_approver_id, f.cabana_check_in, f.cabana_check_out, f.shop_order_by, f.shop_delivery, f.shop_settled
+      SELECT u.id, u.family_id, u.role, u.name, u.username, u.last_currency, u.avatar,
+             f.name AS family_name, f.currency, f.time_zone, f.shopping_approver_id, f.cabana_check_in, f.cabana_check_out, f.shop_order_by, f.shop_delivery, f.shop_delivery_time, f.shop_settled
       FROM sessions s JOIN users u ON u.id = s.user_id JOIN families f ON f.id = u.family_id
       WHERE s.token = ? AND s.expires_at > ? AND u.active = 1`, token, new Date(now()).toISOString()) : null);
     await next();
@@ -171,15 +171,16 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     return token;
   }
   const sessionUser = (token) => one(`
-    SELECT u.id, u.family_id, u.role, u.name, u.username, u.last_currency, f.name AS family_name, f.currency, f.time_zone, f.shopping_approver_id, f.cabana_check_in, f.cabana_check_out, f.shop_order_by, f.shop_delivery, f.shop_settled
+    SELECT u.id, u.family_id, u.role, u.name, u.username, u.last_currency, u.avatar, f.name AS family_name, f.currency, f.time_zone, f.shopping_approver_id, f.cabana_check_in, f.cabana_check_out, f.shop_order_by, f.shop_delivery, f.shop_delivery_time, f.shop_settled
     FROM sessions s JOIN users u ON u.id = s.user_id JOIN families f ON f.id = u.family_id WHERE s.token = ?`, token);
 
   async function publicMe(u) {
     const shopper = await shoppingApprover(u);
     return {
+      avatar: avatarOf(u),
       shopping: {
         approver_id: shopper?.id ?? null, approver_name: shopper?.name ?? null, can_decide: canDecideShopping(u, shopper),
-        order_by: u.shop_order_by ?? null, delivery: u.shop_delivery ?? null, delivered: !!u.shop_delivery && u.shop_settled === u.shop_delivery,
+        order_by: u.shop_order_by ?? null, delivery: u.shop_delivery ?? null, delivery_time: u.shop_delivery_time ?? null, delivered: !!u.shop_delivery && u.shop_settled === u.shop_delivery,
       },
       id: u.id, role: u.role, name: u.name, username: u.username,
       family: { name: u.family_name, currency: u.currency, time_zone: u.time_zone, cabana: cabanaTimes(u) },
@@ -187,6 +188,22 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
       last_currency: CURRENCIES.includes(u.last_currency) ? u.last_currency : u.currency,
     };
   }
+
+  // ---------- avatars ----------
+  // Everyone gets an animal. Until one is chosen, a few names have their own, and everyone else
+  // gets one picked from their id so it stays the same.
+  const AVATARS = ['giraffe', 'elephant', 'koala', 'rabbit', 'fox', 'panda', 'lion', 'bear'];
+  const NAMED = { mel: 'giraffe', mum: 'giraffe', mom: 'giraffe', dave: 'elephant', david: 'elephant', dad: 'elephant', lana: 'koala', izzy: 'rabbit', isabel: 'rabbit', isabella: 'rabbit' };
+  const SPARE = ['fox', 'panda', 'lion', 'bear'];
+  function avatarOf(u) {
+    if (AVATARS.includes(u.avatar)) return u.avatar;
+    const first = String(u.name || '').trim().split(/\s+/)[0].toLowerCase();
+    return NAMED[first] || SPARE[(Number(u.id) || 0) % SPARE.length];
+  }
+  const avatarKey = (v) => {
+    if (!AVATARS.includes(v)) throw bad('Unknown avatar');
+    return v;
+  };
 
   // ---------- shopping list: who decides ----------
   // The family can name the parent who runs Mum's Shopping List. If nobody is chosen, a parent
@@ -348,6 +365,49 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     me: await publicMe(c.get('user')), categories: CATEGORIES, paymentMethods: PAYMENT_METHODS, currencies: CURRENCIES,
   }));
 
+  app.patch('/api/me', requireUser, async (c) => {
+    const me = c.get('user');
+    const b = await body(c);
+    if (b.avatar !== undefined) await run('UPDATE users SET avatar = ? WHERE id = ?', avatarKey(b.avatar), me.id);
+    return c.json({ me: await publicMe(await one(`SELECT u.*, f.name AS family_name, f.currency, f.time_zone, f.shopping_approver_id, f.cabana_check_in,
+      f.cabana_check_out, f.shop_order_by, f.shop_delivery, f.shop_delivery_time, f.shop_settled FROM users u JOIN families f ON f.id = u.family_id WHERE u.id = ?`, me.id)) });
+  });
+
+  // Everyone in the family, for names and avatars.
+  app.get('/api/people', requireUser, async (c) => {
+    const me = c.get('user');
+    const rows = await all('SELECT id, role, name, avatar FROM users WHERE family_id = ? AND active = 1 ORDER BY role DESC, name', me.family_id);
+    return c.json(rows.map((r) => ({ id: r.id, role: r.role, name: r.name, avatar: avatarOf(r) })));
+  });
+
+  // Recent goings-on for the Home screen. Kids see their own claims, payments and lifts, plus the shared
+  // shopping list and Cabana; parents see everything.
+  app.get('/api/activity', requireUser, async (c) => {
+    const me = c.get('user');
+    const kid = me.role === 'child';
+    const since = new Date(now() - 21 * 864e5).toISOString().replace('T', ' ').slice(0, 19);
+    const mine = (col) => (kid ? `AND ${col} = ${Number(me.id)}` : '');
+    const rows = await all(`
+      SELECT 'claim' AS kind, e.created_at AS at, e.child_id AS actor, e.description AS what, e.amount_pence AS pence, e.id AS ref, NULL AS extra
+        FROM expenses e WHERE e.family_id = ?1 AND e.created_at >= ?2 ${mine('e.child_id')}
+      UNION ALL SELECT CASE e.status WHEN 'rejected' THEN 'declined' ELSE 'approved' END, e.decided_at, e.decided_by, e.description,
+          COALESCE(e.approved_amount_pence, e.amount_pence), e.id, (SELECT name FROM users WHERE id = e.child_id)
+        FROM expenses e WHERE e.family_id = ?1 AND e.decided_at >= ?2 AND e.decided_by IS NOT NULL ${mine('e.child_id')}
+      UNION ALL SELECT 'payment', p.created_at, p.recorded_by, p.method, p.amount_pence, p.id, (SELECT name FROM users WHERE id = p.child_id)
+        FROM payments p WHERE p.family_id = ?1 AND p.created_at >= ?2 ${mine('p.child_id')}
+      UNION ALL SELECT 'shopping', s.created_at, s.added_by, s.item, NULL, s.id, s.quantity
+        FROM shopping_items s WHERE s.family_id = ?1 AND s.created_at >= ?2
+      UNION ALL SELECT 'lift', t.created_at, t.created_by, t.from_place || ' → ' || t.to_place, NULL, t.id, (SELECT name FROM users WHERE id = t.child_id)
+        FROM taxi_bookings t WHERE t.family_id = ?1 AND t.created_at >= ?2 ${mine('t.child_id')}
+      UNION ALL SELECT 'cabana', k.created_at, k.created_by, k.start_date, NULL, k.id, (SELECT name FROM users WHERE id = k.user_id)
+        FROM cabana_bookings k WHERE k.family_id = ?1 AND k.created_at >= ?2 AND k.status = 'active'
+      ORDER BY at DESC LIMIT 15`, me.family_id, since);
+    return c.json(rows.map((r) => ({
+      kind: r.kind, at: `${String(r.at).replace(' ', 'T')}Z`, actor_id: r.actor, what: r.what,
+      amount: r.pence == null ? null : r.pence / 100, ref: r.ref, other: r.extra,
+    })));
+  });
+
   app.post('/api/me/password', requireUser, async (c) => {
     const b = await body(c);
     const me = c.get('user');
@@ -364,7 +424,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
   // ---------- family & members (parents) ----------
   app.get('/api/family', requireUser, async (c) => {
     const me = c.get('user');
-    const members = await all(`SELECT id, role, name, username, active, created_at FROM users
+    const members = await all(`SELECT id, role, name, username, active, avatar, created_at FROM users
       WHERE family_id = ? ${me.role === 'child' ? "AND role = 'parent' AND active = 1" : ''}
       ORDER BY role DESC, name`, me.family_id);
     const f = await one('SELECT reminder_frequency, reminder_hour, reminder_weekday FROM families WHERE id = ?', me.family_id);
@@ -372,7 +432,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
       name: me.family_name, currency: me.currency, time_zone: me.time_zone,
       shopping_approver_id: me.shopping_approver_id ?? null,
       cabana: cabanaTimes(me),
-      members: members.map((m) => ({ ...m, active: !!m.active })),
+      members: members.map((m) => ({ ...m, active: !!m.active, avatar: avatarOf(m) })),
       reminders: { frequency: f.reminder_frequency, hour: f.reminder_hour, weekday: f.reminder_weekday },
       has_claims: !!(await one('SELECT 1 AS x FROM expenses WHERE family_id = ? LIMIT 1', me.family_id)),
     });
@@ -450,7 +510,8 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
       }
     }
     const hash = b.password ? await credential(b.password) : m.password_hash;
-    const stmts = [q('UPDATE users SET name = ?, username = ?, active = ?, password_hash = ? WHERE id = ?', name, user, active, hash, m.id)];
+    const av = b.avatar !== undefined ? avatarKey(b.avatar) : m.avatar;
+    const stmts = [q('UPDATE users SET name = ?, username = ?, active = ?, password_hash = ?, avatar = ? WHERE id = ?', name, user, active, hash, av, m.id)];
     if (b.password || !active) stmts.push(q('DELETE FROM sessions WHERE user_id = ? AND token != ?', m.id, c.get('token') || ''));
     await db.batch(stmts);
     return c.json({ id: m.id, role: m.role, name, username: user, active: !!active });
@@ -712,7 +773,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
   app.post('/api/push/test', requireUser, async (c) => {
     const me = c.get('user');
     const r = await notifier.sendToUsers([me.id], {
-      title: '🔔 Bank of Dad notifications are on',
+      title: 'Bank of Dad notifications are on',
       body: me.role === 'parent' ? "You'll hear about new claims and money you still owe." : "You'll hear when your claims are approved and paid.",
       url: '/#/account', tag: 'test',
     });
@@ -804,8 +865,8 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${byParent ? "datetime('now')" : 'NULL'})`,
     me.family_id, child.id, me.id, pickup, asap ? 1 : 0, from, to, ret, notes, byParent ? 'confirmed' : 'pending', byParent ? me.id : null);
     const t = await loadTaxi(me, r.meta.last_row_id);
-    if (byParent) notify(c, [child.id], { title: `🚕 Lift booked for you`, body: liftText(t), url: '/#/taxi', tag: `taxi-${t.id}` });
-    else notify(c, await notifier.parentsOf(me.family_id), { title: `🚕 ${asap ? 'ASAP lift' : 'Lift'} request from ${me.name}`, body: liftText(t), url: '/#/taxi', tag: `taxi-${t.id}` });
+    if (byParent) notify(c, [child.id], { title: `Lift booked for you`, body: liftText(t), url: '/#/taxi', tag: `taxi-${t.id}` });
+    else notify(c, await notifier.parentsOf(me.family_id), { title: `${asap ? 'ASAP lift' : 'Lift'} request from ${me.name}`, body: liftText(t), url: '/#/taxi', tag: `taxi-${t.id}` });
     return c.json(shapeTaxi(t), 201);
   });
 
@@ -821,7 +882,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
       WHERE id = ? AND status = 'pending'`, status, me.id, note, t.id);
     const updated = await loadTaxi(me, t.id);
     notify(c, [t.child_id], {
-      title: status === 'confirmed' ? `🚕 Lift confirmed by ${me.name}` : '🚕 Sorry, no lift this time',
+      title: status === 'confirmed' ? `Lift confirmed by ${me.name}` : 'Sorry, no lift this time',
       body: `${liftText(t)}${note ? ` · “${note}”` : ''}`, url: '/#/taxi', tag: `taxi-${t.id}`,
     });
     return c.json(shapeTaxi(updated));
@@ -833,7 +894,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     if (!['pending', 'confirmed'].includes(t.status)) throw bad('This lift is already declined or cancelled');
     await run(`UPDATE taxi_bookings SET status = 'cancelled', cancelled_by = ?, updated_at = datetime('now') WHERE id = ?`, me.id, t.id);
     const to = me.role === 'child' ? await notifier.parentsOf(me.family_id) : [t.child_id];
-    notify(c, to.filter((id) => id !== me.id), { title: `🚕 Lift cancelled by ${me.name}`, body: liftText(t), url: '/#/taxi', tag: `taxi-${t.id}` });
+    notify(c, to.filter((id) => id !== me.id), { title: `Lift cancelled by ${me.name}`, body: liftText(t), url: '/#/taxi', tag: `taxi-${t.id}` });
     return c.json(shapeTaxi(await loadTaxi(me, t.id)));
   });
 
@@ -929,7 +990,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     // Parents hear about every booking; whoever it's for hears if someone else booked it for them.
     const toNotify = others.filter((id) => parents.includes(id) || id === who.id);
     cabanaNotify(c, toNotify, k, {
-      title: `🏖️ ${who.id === me.id ? me.name : `${me.name} booked ${who.name}`} ${who.id === me.id ? 'booked' : 'into'} the Cabana`,
+      title: `${who.id === me.id ? me.name : `${me.name} booked ${who.name}`} ${who.id === me.id ? 'booked' : 'into'} the Cabana`,
       body: `${stayText(k, me)}${lateStatus === 'pending' ? ` · asking for a late checkout at ${clock(late)}` : ''}${note ? ` · ${note}` : ''}`,
     });
     return c.json(shapeCabana(k, me), 201);
@@ -942,9 +1003,9 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     if (k.status !== 'active') throw bad('This booking is already cancelled');
     await run(`UPDATE cabana_bookings SET status = 'cancelled', cancelled_by = ?, cancelled_at = datetime('now') WHERE id = ?`, me.id, k.id);
     if (k.user_id !== me.id) {
-      cabanaNotify(c, [k.user_id], k, { title: `🏖️ ${me.name} cancelled your Cabana booking`, body: stayText(k, me) });
+      cabanaNotify(c, [k.user_id], k, { title: `${me.name} cancelled your Cabana booking`, body: stayText(k, me) });
     } else if (me.role === 'child') {
-      cabanaNotify(c, await notifier.parentsOf(me.family_id), k, { title: `🏖️ ${me.name} cancelled their Cabana booking`, body: stayText(k, me) });
+      cabanaNotify(c, await notifier.parentsOf(me.family_id), k, { title: `${me.name} cancelled their Cabana booking`, body: stayText(k, me) });
     }
     return c.json(shapeCabana(await loadCabana(me, k.id), me));
   });
@@ -968,9 +1029,9 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     const updated = await loadCabana(me, k.id);
     const leaving = `${dayName(nextDay(k.end_date))}, ${clock(late)}`;
     if (auto) {
-      if (k.user_id !== me.id) cabanaNotify(c, [k.user_id], k, { title: `🏖️ Late checkout: ${leaving}`, body: `${me.name} gave you a late checkout from the Cabana.` });
+      if (k.user_id !== me.id) cabanaNotify(c, [k.user_id], k, { title: `Late checkout: ${leaving}`, body: `${me.name} gave you a late checkout from the Cabana.` });
     } else {
-      cabanaNotify(c, (await notifier.parentsOf(me.family_id)), k, { title: `🏖️ ${me.name} asks for a late checkout`, body: `Leaving the Cabana at ${leaving} instead of ${clock(hh(cabanaTimes(me).check_out))}` });
+      cabanaNotify(c, (await notifier.parentsOf(me.family_id)), k, { title: `${me.name} asks for a late checkout`, body: `Leaving the Cabana at ${leaving} instead of ${clock(hh(cabanaTimes(me).check_out))}` });
     }
     return c.json(shapeCabana(updated, me));
   });
@@ -986,7 +1047,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     await run(`UPDATE cabana_bookings SET late_status = ?, late_note = ?, late_decided_by = ? WHERE id = ? AND late_status = 'pending'`, status, note, me.id, k.id);
     const leaving = `${dayName(nextDay(k.end_date))}, ${clock(k.late_checkout)}`;
     cabanaNotify(c, [k.user_id], k, {
-      title: status === 'approved' ? `🏖️ Late checkout approved: ${leaving}` : '🏖️ No late checkout this time',
+      title: status === 'approved' ? `Late checkout approved: ${leaving}` : 'No late checkout this time',
       body: note || (status === 'approved' ? `${me.name} said yes.` : `Check-out is at ${clock(hh(cabanaTimes(me).check_out))} as usual.`),
     });
     return c.json(shapeCabana(await loadCabana(me, k.id), me));
@@ -1014,7 +1075,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
   app.get('/api/calendar/:file', async (c) => {
     await ready();
     const token = c.req.param('file').replace(/\.ics$/, '');
-    const u = token.length >= 20 ? await one(`SELECT u.id, u.role, u.name, u.family_id, f.name AS family_name, f.time_zone, f.cabana_check_in, f.cabana_check_out, f.shop_order_by, f.shop_delivery, f.shop_settled
+    const u = token.length >= 20 ? await one(`SELECT u.id, u.role, u.name, u.family_id, f.name AS family_name, f.time_zone, f.cabana_check_in, f.cabana_check_out, f.shop_order_by, f.shop_delivery, f.shop_delivery_time, f.shop_settled
       FROM users u JOIN families f ON f.id = u.family_id WHERE u.calendar_token = ? AND u.active = 1`, token) : null;
     if (!u) throw new HttpError(404, 'Not found');
     const since = new Date(now() - 60 * 864e5).toISOString().slice(0, 10);
@@ -1072,20 +1133,20 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
       const start = zonedToUtc(t.pickup_at, tz);
       event({
         uid: `taxi-${t.id}`, start, end: new Date(start.getTime() + 30 * 6e4), location: t.from_place, tentative: waiting,
-        summary: `${waiting ? '⏳ ' : ''}🚕 ${t.asap ? 'ASAP: ' : ''}${t.from_place} → ${t.to_place}${who}`,
+        summary: `${t.asap ? 'ASAP: ' : ''}${t.from_place} → ${t.to_place}${who}${waiting ? ' (waiting)' : ''}`,
         description: [waiting ? 'Waiting for a parent to confirm.' : `Confirmed${t.decided_by_name ? ` by ${t.decided_by_name}` : ''}.`, t.notes, t.decision_note && `${t.decided_by_name}: ${t.decision_note}`].filter(Boolean).join('\n'),
       });
       if (t.return_at) {
         const back = zonedToUtc(t.return_at, tz);
         event({ uid: `taxi-${t.id}-return`, start: back, end: new Date(back.getTime() + 30 * 6e4), location: t.to_place, tentative: waiting,
-          summary: `${waiting ? '⏳ ' : ''}🚕 ${t.to_place} → ${t.from_place}${who}`, description: 'Return trip' });
+          summary: `${t.to_place} → ${t.from_place}${who}${waiting ? ' (waiting)' : ''}`, description: 'Return trip' });
       }
     }
     for (const k of stays) {
       const s = shapeCabana(k, user);
       event({
         uid: `cabana-${k.id}`, start: zonedToUtc(s.check_in_at, tz), end: zonedToUtc(s.check_out_at, tz),
-        summary: `🏖️ Cabana: ${k.user_name}${k.user_id === user.id ? ' (you)' : ''}`,
+        summary: `Cabana: ${k.user_name}${k.user_id === user.id ? ' (you)' : ''}`,
         description: [k.note, k.late_status === 'approved' ? `Late checkout at ${clock(k.late_checkout)}` : k.late_status === 'pending' ? `Late checkout at ${clock(k.late_checkout)} asked for` : ''].filter(Boolean).join('\n'),
       });
     }
@@ -1168,7 +1229,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     const s = await loadShop(me, r.meta.last_row_id);
     if (!decider) {
       const to = approver ? [approver.id] : await notifier.parentsOf(me.family_id);
-      shopNotify(c, to.filter((id) => id !== me.id), { title: `🛒 ${me.name} added to the shopping list`, body: `${itemText(s)}${note ? ` · ${note}` : ''}`, tag: 'shopping-new' });
+      shopNotify(c, to.filter((id) => id !== me.id), { title: `${me.name} added to the shopping list`, body: `${itemText(s)}${note ? ` · ${note}` : ''}`, tag: 'shopping-new' });
     }
     return c.json(shapeShop(s), 201);
   });
@@ -1188,7 +1249,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
       status, me.id, note, status === 'included' ? (s.status === 'included' ? s.included_on : today(me)) : null, s.id);
     if (s.added_by !== me.id && s.status !== status) {
       shopNotify(c, [s.added_by], {
-        title: status === 'included' ? `🛒 ${me.name} added ${s.item} to the shop` : `🛒 Not this time: ${s.item}`,
+        title: status === 'included' ? `${me.name} added ${s.item} to the shop` : `Not this time: ${s.item}`,
         body: note || (status === 'included' ? 'It’s on the shopping list.' : `${me.name} won’t be getting this one.`), tag: `shopping-${s.id}`,
       });
     }
@@ -1236,18 +1297,20 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     const b = await body(c);
     const orderBy = b.order_by ? isoDate(b.order_by, 'Order by') : null;
     const delivery = b.delivery ? isoDate(b.delivery, 'Delivery') : null;
+    const time = delivery && b.delivery_time ? String(b.delivery_time) : null;
+    if (time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw bad('Choose a delivery time');
     if (orderBy && !delivery) throw bad('Add the delivery date too');
     if (delivery && delivery < today(me)) throw bad('The delivery date has already passed');
     if (orderBy && delivery && orderBy > delivery) throw bad('The order-by date must be on or before the delivery date');
-    await run('UPDATE families SET shop_order_by = ?, shop_delivery = ? WHERE id = ?', orderBy, delivery, me.family_id);
-    if (delivery && (delivery !== me.shop_delivery || orderBy !== me.shop_order_by)) {
+    await run('UPDATE families SET shop_order_by = ?, shop_delivery = ?, shop_delivery_time = ? WHERE id = ?', orderBy, delivery, time, me.family_id);
+    if (delivery && (delivery !== me.shop_delivery || orderBy !== me.shop_order_by || time !== (me.shop_delivery_time ?? null))) {
       const everyone = (await all('SELECT id FROM users WHERE family_id = ? AND active = 1 AND id != ?', me.family_id, me.id)).map((u) => u.id);
       shopNotify(c, everyone, {
-        title: `🛒 Next shop: delivery ${dayName(delivery)}`,
-        body: orderBy ? `Add anything you need by ${dayName(orderBy)}.` : 'Add anything you need before then.', tag: 'shopping-dates',
+        title: `Shopping arrives ${dayName(delivery)}${time ? `, ${clock(time)}` : ''}`,
+        body: orderBy ? `Add anything you need by ${dayName(orderBy)}.` : 'Add anything you need to the list before then.', tag: 'shopping-dates',
       });
     }
-    return c.json({ order_by: orderBy, delivery });
+    return c.json({ order_by: orderBy, delivery, delivery_time: time });
   });
 
   // ---------- analytics ----------

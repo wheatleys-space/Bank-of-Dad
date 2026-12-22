@@ -27,6 +27,7 @@
     "web-push": "^4.0.0"
   },
   "devDependencies": {
+    "lucide-static": "^1.95.0",
     "wrangler": "^4.176.2"
   },
   "type": "module"

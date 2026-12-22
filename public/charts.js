@@ -145,3 +145,39 @@ export function barChart(container, data, { format, rowHeight = 30 } = {}) {
 export function swatch(colorClass) {
   return `<svg viewBox="0 0 10 10" aria-hidden="true"><rect width="10" height="10" rx="2" class="${colorClass}"/></svg>`;
 }
+
+/**
+ * Donut chart for parts of a whole, e.g. spending by category (6 slices at most: fold the rest into "Other").
+ * data: [{ label, value, colorClass, tipLines }]. The total sits in the middle.
+ */
+export function donutChart(container, data, { format, centerLabel = 'Total' } = {}) {
+  container.replaceChildren();
+  const S = 200;
+  const R = 92;
+  const r = 60;
+  const total = data.reduce((s, d) => s + d.value, 0) || 1;
+  const svg = el('svg', { viewBox: `0 0 ${S} ${S}`, role: 'img', 'aria-label': 'Donut chart', class: 'donut' }, container);
+  const c = S / 2;
+  const pt = (rad, a) => [c + rad * Math.sin(a), c - rad * Math.cos(a)];
+  let a0 = 0;
+  for (const d of data.filter((x) => x.value > 0)) {
+    const sweep = (d.value / total) * Math.PI * 2;
+    // A full circle can't be drawn as one arc; nudge it just short.
+    const a1 = a0 + Math.min(sweep, Math.PI * 2 - 1e-4);
+    const large = a1 - a0 > Math.PI ? 1 : 0;
+    const [x0, y0] = pt(R, a0); const [x1, y1] = pt(R, a1);
+    const [x2, y2] = pt(r, a1); const [x3, y3] = pt(r, a0);
+    const g = el('g', {}, svg);
+    el('path', {
+      class: `slice ${d.colorClass || ''}`,
+      d: `M${x0},${y0}A${R},${R} 0 ${large} 1 ${x1},${y1}L${x2},${y2}A${r},${r} 0 ${large} 0 ${x3},${y3}Z`,
+    }, g);
+    g.addEventListener('mousemove', (e) => { g.classList.add('hovered'); showTip(e, d.label, d.tipLines || [format(d.value)]); });
+    g.addEventListener('mouseleave', () => { g.classList.remove('hovered'); hideTip(); });
+    a0 += sweep;
+  }
+  const t1 = el('text', { x: c, y: c - 4, 'text-anchor': 'middle', class: 'donut-total num' }, svg);
+  t1.textContent = format(total, true);
+  const t2 = el('text', { x: c, y: c + 16, 'text-anchor': 'middle', class: 'donut-label' }, svg);
+  t2.textContent = centerLabel;
+}
