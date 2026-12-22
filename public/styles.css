@@ -6,8 +6,9 @@
   --ink: #1b1b1b;
   --ink-2: #5f5f5f;
   --line: #e4e0d6;
-  --brand: #14532d;
-  --brand-2: #1f7a43;
+  --brand: #be185d;
+  --brand-2: #d0216d;
+  --link: #be185d;
   --brand-ink: #ffffff;
   --gold: #c99a2e;
   --focus: #257de0;
@@ -36,8 +37,9 @@
     --ink: #efefef;
     --ink-2: #a3a3a3;
     --line: #2f3431;
-    --brand: #173f27;
-    --brand-2: #23824a;
+    --brand: #831843;
+    --brand-2: #c2185b;
+    --link: #f472b6;
     --gold: #e0b44a;
     --grid: #303030;
     --axis: #474747;
@@ -55,7 +57,7 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--ink); }
 body { min-height: 100vh; }
-a { color: var(--brand-2); }
+a { color: var(--link); }
 h1, h2, h3 { line-height: 1.2; margin: 0 0 .5rem; }
 h1 { font-size: 1.6rem; }
 h2 { font-size: 1.2rem; }
@@ -149,7 +151,7 @@ main { max-width: 1100px; margin: 0 auto; padding: 1.25rem 1rem 4rem; }
 .btn.small { padding: .35rem .65rem; font-size: .875rem; border-radius: 8px; }
 .btn.big { padding: .8rem 1.2rem; font-size: 1.05rem; }
 .btn.block { width: 100%; }
-.btn.link { border: 0; background: none; color: var(--brand-2); padding: 0; text-decoration: underline; }
+.btn.link { border: 0; background: none; color: var(--link); padding: 0; text-decoration: underline; }
 
 label { font-weight: 600; font-size: .9rem; display: block; margin-bottom: .3rem; }
 .field { margin-bottom: .9rem; }
@@ -420,7 +422,7 @@ body:has(#chrome:empty) { padding-bottom: 0; }
 .bottom-nav .badge { position: absolute; top: .1rem; right: calc(50% - 1.6rem); font-size: .65rem; min-width: 1.1rem; padding: 0 .3rem; }
 .toast-wrap { bottom: calc(5.2rem + env(safe-area-inset-bottom)); }
 .cal-sub { margin-top: 1rem; }
-.linklike { background: none; border: 0; padding: 0; font: inherit; color: var(--brand-2); text-decoration: underline; cursor: pointer; }
+.linklike { background: none; border: 0; padding: 0; font: inherit; color: var(--link); text-decoration: underline; cursor: pointer; }
 .field .label { display: block; font-weight: 600; margin-bottom: .35rem; }
 .field .segmented { margin-bottom: 0; }
 @media print { .bottom-nav { display: none !important; } body { padding-bottom: 0; } }

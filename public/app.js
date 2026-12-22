@@ -266,7 +266,7 @@ function wirePushBanner(root) {
   });
 }
 
-const LOGO = `<svg viewBox="0 0 64 64" aria-hidden="true"><path d="M32 9 8 22v5h48v-5L32 9Z" fill="#c99a2e"/><circle cx="32" cy="19" r="3.2" fill="#14532d"/><g fill="currentColor"><rect x="13" y="30" width="7" height="18" rx="1.5"/><rect x="28.5" y="30" width="7" height="18" rx="1.5"/><rect x="44" y="30" width="7" height="18" rx="1.5"/></g><rect x="8" y="50" width="48" height="6" rx="1.5" fill="#c99a2e"/></svg>`;
+const LOGO = `<svg viewBox="0 0 64 64" aria-hidden="true"><path d="M32 9 8 22v5h48v-5L32 9Z" fill="#c99a2e"/><circle cx="32" cy="19" r="3.2" fill="#be185d"/><g fill="currentColor"><rect x="13" y="30" width="7" height="18" rx="1.5"/><rect x="28.5" y="30" width="7" height="18" rx="1.5"/><rect x="44" y="30" width="7" height="18" rx="1.5"/></g><rect x="8" y="50" width="48" height="6" rx="1.5" fill="#c99a2e"/></svg>`;
 
 // ---------------------------------------------------------------------------
 // Router
