@@ -39,13 +39,17 @@ Log in as `dad` / `password123`, or as a kid: `amy` / `1111`, `ben` / `2222`, `c
 npm test
 ```
 
-## Bookings: Dad's Taxi and the Cabana
+## Getting around
 
-The **Book** button holds two shared booking pages.
+The menu sits at the bottom of the screen: **💰 Expenses**, **🚕 Taxi**, **🏖️ Cabana**, **🛒 Shop**, and **👨‍👩‍👧 Family** for parents. Inside Expenses, a row of buttons at the top switches between its pages (To review, Pay up, All claims, Payments, Insights for parents; My claims, New claim, Payments, My spending for kids). The Expenses button remembers which of those you were last on. Badges show what's waiting for you.
 
-- **🚕 Dad's Taxi.** A kid asks for a lift: the day, pick-up time, from, to, an optional return trip and notes. Parents get a notification and **Confirm** or **Decline** it, with an optional message, and the kid is told the answer. Kids can cancel their own requests, and parents can cancel a confirmed lift. A lift a parent books for a kid is confirmed straight away. The menu button shows how many requests are waiting.
+## Dad's Taxi and the Cabana
+
+- **🚕 Dad's Taxi.** A kid asks for a lift **ASAP** or for a chosen day and time, with from, to, an optional return trip and notes. Parents get a notification and **Confirm** or **Decline** it, with an optional message, and the kid is told the answer. Kids can cancel their own requests, and parents can cancel a confirmed lift. A lift a parent books for a kid is confirmed straight away. The menu button shows how many requests are waiting.
 - **🏖️ The Cabana.** Booked by the night, first come, first served: check in at 6pm, check out at 8am the morning after the last night (both times can be changed on the Family page). Everyone sees the same calendar, colour-coded by person, where each square is a night. Overlapping nights are refused with a message saying who has it; someone can still check in on the evening another person checks out. Kids can cancel their own bookings; parents can cancel any booking and can book it for anyone. Parents are notified of new bookings and cancellations, and whoever a booking is for is told if someone else changes it.
 - **😴 Late checkout.** When booking, or later from the booking, a kid can ask to leave later, any time up to an hour before the next check-in (5pm by default). Parents get a notification and **Allow** it or say **No**, with an optional message, and the kid is told. Until it's allowed, check-out stays at 8am. A parent's own late checkout is approved straight away. Waiting requests are counted on the Book button.
+
+**📅 In your phone's calendar.** The Taxi and Cabana pages have an **Add to iPhone Calendar** button. It subscribes your phone's Calendar app to a private feed of the lifts and Cabana stays, which updates by itself (iPhone checks about every hour). Kids get their own lifts plus everyone's Cabana stays; parents get everything. Waiting lift requests show as tentative. The same link works in Google Calendar (Other calendars → From URL). Each person's link is private, and can be replaced from the same place if it's shared by mistake.
 
 Booking notifications can be switched off on the ⚙️ account page like the others.
 

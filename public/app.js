@@ -286,7 +286,9 @@ const ROUTES = [
   { re: /^\/payments$/, view: viewPayments },
   { re: /^\/insights$/, view: viewInsights },
   { re: /^\/family$/, view: viewFamily, role: 'parent' },
-  { re: /^\/bookings(?:\/(taxi|cabana))?$/, view: viewBookings },
+  { re: /^\/taxi$/, view: viewTaxi },
+  { re: /^\/cabana$/, view: viewCabana },
+  { re: /^\/bookings(?:\/(taxi|cabana))?$/, view: (tab) => go(`/${tab || 'taxi'}`) },
   { re: /^\/shopping$/, view: viewShopping },
   { re: /^\/account$/, view: viewAccount },
 ];
@@ -338,7 +340,9 @@ async function refreshMeta() {
   }
   // Lift requests and late checkouts waiting for a parent; shopping items waiting for whoever runs the list.
   const counts = state.me ? await GET('/api/counts').catch(() => ({})) : {};
-  state.pendingLifts = counts.bookings || 0;
+  state.pendingTaxi = counts.taxi || 0;
+  state.pendingCabana = counts.cabana || 0;
+  if (state.me?.role === 'parent' && counts.claims !== undefined) state.pendingCount = counts.claims;
   state.pendingShopping = counts.shopping || 0;
 }
 
@@ -347,12 +351,25 @@ async function renderChrome(path) {
   if (!state.me) { chrome.innerHTML = ''; return; }
   await refreshMeta().catch(() => {});
   const me = state.me;
-  const tabs = me.role === 'parent'
+  const parent = me.role === 'parent';
+  // Expenses pages share one bottom button and get their own row of buttons at the top.
+  const expenseTabs = parent
     ? [['/review', '📥', 'To review', state.pendingCount, 'Review'], ['/pay', '💸', 'Pay up', 0, 'Pay'], ['/claims', '🧾', 'All claims', 0, 'Claims'],
-      ['/payments', '📒', 'Payments', 0, 'Paid'], ['/insights', '📊', 'Insights', 0, 'Stats'], ['/bookings', '📅', 'Bookings', state.pendingLifts, 'Book'],
-      ['/shopping', '🛒', 'Shopping', state.pendingShopping, 'Shop'], ['/family', '👨‍👩‍👧', 'Family']]
-    : [['/home', '🧾', 'My claims', 0, 'Claims'], ['/new', '➕', 'New claim', 0, 'New'], ['/bookings', '📅', 'Bookings', 0, 'Book'],
-      ['/shopping', '🛒', 'Shopping', state.pendingShopping, 'Shop'], ['/payments', '📒', 'Payments', 0, 'Paid'], ['/insights', '📊', 'My spending', 0, 'Spending']];
+      ['/payments', '📒', 'Payments', 0, 'Paid'], ['/insights', '📊', 'Insights', 0, 'Stats']]
+    : [['/home', '🧾', 'My claims', 0, 'Claims'], ['/new', '➕', 'New claim', 0, 'New'], ['/payments', '📒', 'Payments', 0, 'Paid'],
+      ['/insights', '📊', 'My spending', 0, 'Spending']];
+  const inExpenses = /^\/(review|pay|claims|payments|insights|home|new)(\/|$)/.test(path);
+  if (inExpenses) state.lastExpense = path;
+  const current = (href) => path === href || path.startsWith(`${href}/`) || (href === '/claims' && /^\/claims\/\d+\/edit$/.test(path) && parent)
+    || (href === '/home' && /^\/claims\/\d+\/edit$/.test(path) && !parent) || (href === '/claims' && path === '/new' && parent);
+  const sections = [
+    [state.lastExpense || expenseTabs[0][0], '💰', 'Expenses', state.pendingCount, inExpenses],
+    ['/taxi', '🚕', 'Taxi', state.pendingTaxi, path === '/taxi'],
+    ['/cabana', '🏖️', 'Cabana', state.pendingCabana, path === '/cabana'],
+    ['/shopping', '🛒', 'Shop', state.pendingShopping, path === '/shopping'],
+    ...(parent ? [['/family', '👨‍👩‍👧', 'Family', 0, path === '/family']] : []),
+  ];
+  const badge = (n) => (n ? html`<span class="badge" aria-label="${n} waiting">${n}</span>` : '');
   chrome.innerHTML = html`
     <header class="topbar"><div class="topbar-inner">
       <a class="logo" href="#/">${raw(LOGO)}<span>Bank of Dad<small>${me.family.name}</small></span></a>
@@ -360,9 +377,13 @@ async function renderChrome(path) {
       <div class="who"><a class="account-link" href="#/account" title="My account and notifications"><span aria-hidden="true">⚙️</span><span class="name">${me.name}</span></a>
         <button class="btn small" data-logout>Log out</button></div>
     </div></header>
-    <nav class="tabs" aria-label="Main"><div class="tabs-inner">
-      ${tabs.map(([href, icon, label, count, short]) => html`<a href="#${href}" ${raw(path.startsWith(href) && !(href === '/claims' && path.endsWith('/edit')) ? 'aria-current="page"' : '')}>
-        <span class="ico" aria-hidden="true">${icon}</span><span class="lbl">${label}</span><span class="lbl-short" aria-hidden="true">${short || label}</span>${count ? html`<span class="badge" aria-label="${count} waiting">${count}</span>` : ''}</a>`)}
+    ${inExpenses ? html`<nav class="tabs" aria-label="Expenses"><div class="tabs-inner">
+      ${expenseTabs.map(([href, icon, label, count, short]) => html`<a href="#${href}" ${raw(current(href) ? 'aria-current="page"' : '')}>
+        <span class="ico" aria-hidden="true">${icon}</span><span class="lbl">${label}</span><span class="lbl-short" aria-hidden="true">${short || label}</span>${badge(count)}</a>`)}
+    </div></nav>` : ''}
+    <nav class="bottom-nav" aria-label="Main"><div class="bottom-inner">
+      ${sections.map(([href, icon, label, count, on]) => html`<a href="#${href}" ${raw(on ? 'aria-current="page"' : '')}>
+        <span class="ico" aria-hidden="true">${icon}</span><span class="lbl">${label}</span>${badge(count)}</a>`)}
     </div></nav>`.s;
   $('[data-logout]', chrome).addEventListener('click', async () => {
     const sub = await pushSubscription().catch(() => null);
@@ -1188,7 +1209,6 @@ async function viewFamily() {
 // ---------------------------------------------------------------------------
 // Bookings: Dad's Taxi and the Cabana
 // ---------------------------------------------------------------------------
-const BOOKING_TAB_KEY = 'bod_bookings_tab';
 const TAXI_STATUS = {
   pending: ['pending', '⏳', 'Waiting for Dad'],
   confirmed: ['approved', '✔', 'Confirmed'],
@@ -1204,21 +1224,41 @@ const fmtDays = (a, b) => (a === b ? fmtDay(a) : `${fmtDay(a)} – ${fmtDay(b)}`
 const addDays = (iso, n) => { const d = new Date(`${iso}T12:00:00`); d.setDate(d.getDate() + n); return isoOf(d); };
 const personColour = (id) => `who-${((id - 1) % 8) + 1}`;
 
-async function viewBookings(tab) {
-  const current = tab || localStorage.getItem(BOOKING_TAB_KEY) || 'taxi';
-  if (!tab) { go(`/bookings/${current}`); return; }
-  localStorage.setItem(BOOKING_TAB_KEY, tab);
-  const main = $('#main');
-  main.innerHTML = html`
-    <div class="page-head"><h1>Bookings</h1></div>
-    <div class="segmented" role="group" aria-label="What to book">
-      <button type="button" data-tab="taxi" aria-pressed="${tab === 'taxi'}">🚕 Dad's Taxi</button>
-      <button type="button" data-tab="cabana" aria-pressed="${tab === 'cabana'}">🏖️ The Cabana</button>
+async function viewTaxi() {
+  $('#main').innerHTML = html`<div class="page-head"><h1>🚕 Dad's Taxi</h1></div><div id="booking-body"><p class="muted">Loading…</p></div><div id="cal-sub"></div>`.s;
+  await drawTaxi($('#booking-body'));
+  await drawCalendarLink($('#cal-sub'));
+}
+
+async function viewCabana() {
+  $('#main').innerHTML = html`<div class="page-head"><h1>🏖️ The Cabana</h1></div><div id="booking-body"><p class="muted">Loading…</p></div><div id="cal-sub"></div>`.s;
+  await drawCabana($('#booking-body'));
+  await drawCalendarLink($('#cal-sub'));
+}
+
+/** A private calendar subscription with everyone's lifts and Cabana stays, for the phone's calendar app. */
+async function drawCalendarLink(box) {
+  const link = await GET('/api/calendar/link');
+  const parent = state.me.role === 'parent';
+  box.innerHTML = html`<section class="card cal-sub">
+    <h2>📅 Put these in your phone's calendar</h2>
+    <p class="small muted">${parent ? 'All lifts and Cabana stays' : 'Your lifts and everyone’s Cabana stays'} appear in your calendar and update by themselves.</p>
+    <div class="row">
+      <a class="btn primary" href="${link.webcal}">📲 Add to iPhone Calendar</a>
+      <button type="button" class="btn" data-copy-cal>Copy link</button>
     </div>
-    <div id="booking-body"><p class="muted">Loading…</p></div>`.s;
-  $$('[data-tab]', main).forEach((b) => b.addEventListener('click', () => go(`/bookings/${b.dataset.tab}`)));
-  if (tab === 'taxi') await drawTaxi($('#booking-body'));
-  else await drawCabana($('#booking-body'));
+    <details class="table-view"><summary>How it works</summary>
+      <p class="small">On iPhone, tap <b>Add to iPhone Calendar</b>, then <b>Subscribe</b> and <b>Add</b>. The calendar is called “${state.me.family.name}: Taxi &amp; Cabana” and checks for changes every hour or so. For Google Calendar, copy the link and use <b>Other calendars → From URL</b>.</p>
+      <p class="small">The link is private to you. If it gets shared by mistake, <button type="button" class="linklike" data-reset-cal>make a new link</button> and subscribe again.</p>
+    </details></section>`.s;
+  $('[data-copy-cal]', box).addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(link.https); toast('Calendar link copied'); } catch { prompt('Copy this calendar link:', link.https); }
+  });
+  $('[data-reset-cal]', box).addEventListener('click', async () => {
+    if (await confirmBox('Make a new calendar link? The old one stops working, so any phone using it will need to subscribe again.', { ok: 'Make new link' })) {
+      await POST('/api/calendar/reset'); toast('New link made. Subscribe again on your phone.'); drawCalendarLink(box);
+    }
+  });
 }
 
 async function drawTaxi(box) {
@@ -1230,7 +1270,7 @@ async function drawTaxi(box) {
     const canCancel = parent ? t.status === 'confirmed' : mine && ['pending', 'confirmed'].includes(t.status);
     return html`<li class="booking"><span class="emoji" aria-hidden="true">🚕</span>
       <div class="main"><span class="title">${t.from_place} → ${t.to_place}</span>
-        <span class="meta">${fmtDay(t.pickup_at)} · ${fmtTime(t.pickup_at)}${t.return_at ? ` · back ${fmtTime(t.return_at)}` : ''}${parent ? ` · ${t.child_name}` : ''}</span>
+        <span class="meta">${t.asap ? `🚨 ASAP · asked ${fmtDay(t.pickup_at)}, ${fmtTime(t.pickup_at)}` : `${fmtDay(t.pickup_at)} · ${fmtTime(t.pickup_at)}`}${t.return_at ? ` · back ${fmtTime(t.return_at)}` : ''}${parent ? ` · ${t.child_name}` : ''}</span>
         ${t.notes ? html`<span class="meta">📝 ${t.notes}</span>` : ''}
         ${t.decision_note ? html`<span class="meta">💬 ${t.decided_by_name}: “${t.decision_note}”</span>` : ''}
         ${t.status === 'cancelled' && t.cancelled_by_name ? html`<span class="meta">Cancelled by ${t.cancelled_by_name}</span>` : ''}</div>
@@ -1253,7 +1293,12 @@ async function drawTaxi(box) {
         <form id="taxi-form" novalidate>
           ${parent ? html`<div class="field"><label for="tx-kid">Who for</label><select id="tx-kid" name="child_id" required>
             ${kids.map((k) => html`<option value="${k.child_id}">${k.name}</option>`)}</select></div>` : ''}
-          <div class="inline-fields">
+          <div class="field"><span class="label" id="tx-when-label">When</span>
+            <div class="segmented" role="group" aria-labelledby="tx-when-label">
+              <button type="button" data-when="asap" aria-pressed="true">🚨 ASAP</button>
+              <button type="button" data-when="later" aria-pressed="false">📅 Date &amp; time</button>
+            </div></div>
+          <div class="inline-fields hidden" id="tx-when-fields">
             <div class="field"><label for="tx-date">Day</label><input id="tx-date" name="date" type="date" min="${todayISO()}" value="${startDay}" required></div>
             <div class="field"><label for="tx-time">Pick-up time</label><input id="tx-time" name="time" type="time" value="${String(later.getHours()).padStart(2, '0')}:00" required></div>
           </div>
@@ -1271,10 +1316,17 @@ async function drawTaxi(box) {
       </section>
     </div>`.s;
   if (parent && !kids.length) $('#taxi-form').innerHTML = html`<p class="muted">Add a child on the Family page first.</p>`.s;
+  let asap = true;
+  $$('[data-when]', box).forEach((b) => b.addEventListener('click', () => {
+    asap = b.dataset.when === 'asap';
+    $$('[data-when]', box).forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    $('#tx-when-fields').classList.toggle('hidden', asap);
+  }));
   $('#tx-ret-on')?.addEventListener('change', (e) => {
     $('#tx-ret-field').classList.toggle('hidden', !e.target.checked);
     if (e.target.checked && !$('#tx-ret').value) {
-      const [h, m] = $('#tx-time').value.split(':').map(Number);
+      const base = asap ? new Date() : null;
+      const [h, m] = asap ? [base.getHours(), base.getMinutes() < 30 ? 0 : 30] : $('#tx-time').value.split(':').map(Number);
       $('#tx-ret').value = `${String(Math.min(h + 2, 23)).padStart(2, '0')}:${String(m || 0).padStart(2, '0')}`;
     }
   });
@@ -1283,14 +1335,15 @@ async function drawTaxi(box) {
     const f = Object.fromEntries(new FormData(e.target));
     await busy(e.submitter, async () => {
       try {
-        if (!f.date || !f.time) throw new Error('Choose the day and time');
+        if (!asap && (!f.date || !f.time)) throw new Error('Choose the day and time');
+        const day = asap ? todayISO() : f.date;
         const body = {
-          pickup_at: `${f.date}T${f.time}`, from_place: f.from_place, to_place: f.to_place, notes: f.notes,
-          return_at: $('#tx-ret-on').checked && f.return_time ? `${f.date}T${f.return_time}` : undefined,
+          ...(asap ? { asap: true } : { pickup_at: `${f.date}T${f.time}` }), from_place: f.from_place, to_place: f.to_place, notes: f.notes,
+          return_at: $('#tx-ret-on').checked && f.return_time ? `${day}T${f.return_time}` : undefined,
         };
         if (parent) body.child_id = Number(f.child_id);
         await POST('/api/taxi', body);
-        toast(parent ? 'Lift booked' : 'Request sent to Dad 🚕');
+        toast(parent ? 'Lift booked' : asap ? 'ASAP request sent to Dad 🚕' : 'Request sent to Dad 🚕');
         render();
       } catch (err) { $('#tx-err').textContent = err.message; }
     });

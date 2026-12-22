@@ -90,6 +90,7 @@ if (!remote) {
   const l1 = await lift('amy', 1, '16:30', 'School', 'Netball practice', { return_at: `${day(1)}T18:00` });
   await lift('ben', 2, '19:00', 'Home', "Josh's house", { notes: 'Sleepover, back tomorrow' });
   const l3 = await lift('cleo', 3, '09:15', 'Home', 'Swimming pool');
+  await call('ben', 'POST', '/api/taxi', { asap: true, from_place: 'Train station', to_place: 'Home', notes: 'Missed the bus' });
   await call('dad', 'POST', `/api/taxi/${l1.id}/decision`, { decision: 'confirm', note: "I'll be at the side gate" });
   await call('dad', 'POST', `/api/taxi/${l3.id}/decision`, { decision: 'decline', note: 'Mum can take you this time' });
   await call('amy', 'POST', '/api/cabana', { start_date: day(4), end_date: day(6), note: 'Sleepover with Mia', late_checkout: '11:00' });

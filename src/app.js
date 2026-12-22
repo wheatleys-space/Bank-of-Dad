@@ -758,7 +758,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     FROM taxi_bookings t JOIN users c ON c.id = t.child_id LEFT JOIN users d ON d.id = t.decided_by LEFT JOIN users x ON x.id = t.cancelled_by`;
   const shapeTaxi = (t) => ({
     id: t.id, child_id: t.child_id, child_name: t.child_name, pickup_at: t.pickup_at, return_at: t.return_at,
-    from_place: t.from_place, to_place: t.to_place, notes: t.notes, status: t.status,
+    from_place: t.from_place, to_place: t.to_place, notes: t.notes, status: t.status, asap: !!t.asap,
     decided_by_name: t.decided_by_name, decision_note: t.decision_note, cancelled_by_name: t.cancelled_by_name,
     created_by: t.created_by, created_at: t.created_at,
   });
@@ -767,7 +767,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     if (!t || (me.role === 'child' && t.child_id !== me.id)) throw new HttpError(404, 'Booking not found');
     return t;
   }
-  const liftText = (t) => `${when(t.pickup_at)} · ${t.from_place} → ${t.to_place}${t.return_at ? ` (back ${timeName(t.return_at)})` : ''}`;
+  const liftText = (t) => `${t.asap ? `ASAP (asked ${timeName(t.pickup_at)})` : when(t.pickup_at)} · ${t.from_place} → ${t.to_place}${t.return_at ? ` (back ${timeName(t.return_at)})` : ''}`;
 
   app.get('/api/taxi', requireUser, async (c) => {
     const me = c.get('user');
@@ -787,20 +787,22 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     const me = c.get('user');
     const b = await body(c);
     const child = me.role === 'child' ? { id: me.id, name: me.name } : await getChild(me.family_id, b.child_id);
-    const pickup = localDateTime(b.pickup_at, 'Pick-up');
-    if (pickup < nowLocal(me)) throw bad('That pick-up time has already passed');
+    // "ASAP" lifts are stamped with the time they were asked for.
+    const asap = b.asap === true;
+    const pickup = asap ? nowLocal(me) : localDateTime(b.pickup_at, 'Pick-up');
+    if (!asap && pickup < nowLocal(me)) throw bad('That pick-up time has already passed');
     const ret = b.return_at ? localDateTime(b.return_at, 'Return') : null;
     if (ret && ret <= pickup) throw bad('The return trip must be after the pick-up');
     const from = str(b.from_place, 'Pick-up place', { max: 120 });
     const to = str(b.to_place, 'Drop-off place', { max: 120 });
     const notes = str(b.notes, 'Notes', { max: 500, required: false });
     const byParent = me.role === 'parent';
-    const r = await run(`INSERT INTO taxi_bookings (family_id, child_id, created_by, pickup_at, from_place, to_place, return_at, notes, status, decided_by, decided_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${byParent ? "datetime('now')" : 'NULL'})`,
-    me.family_id, child.id, me.id, pickup, from, to, ret, notes, byParent ? 'confirmed' : 'pending', byParent ? me.id : null);
+    const r = await run(`INSERT INTO taxi_bookings (family_id, child_id, created_by, pickup_at, asap, from_place, to_place, return_at, notes, status, decided_by, decided_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${byParent ? "datetime('now')" : 'NULL'})`,
+    me.family_id, child.id, me.id, pickup, asap ? 1 : 0, from, to, ret, notes, byParent ? 'confirmed' : 'pending', byParent ? me.id : null);
     const t = await loadTaxi(me, r.meta.last_row_id);
-    if (byParent) notify(c, [child.id], { title: `🚕 Lift booked for you`, body: liftText(t), url: '/#/bookings/taxi', tag: `taxi-${t.id}` });
-    else notify(c, await notifier.parentsOf(me.family_id), { title: `🚕 Lift request from ${me.name}`, body: liftText(t), url: '/#/bookings/taxi', tag: `taxi-${t.id}` });
+    if (byParent) notify(c, [child.id], { title: `🚕 Lift booked for you`, body: liftText(t), url: '/#/taxi', tag: `taxi-${t.id}` });
+    else notify(c, await notifier.parentsOf(me.family_id), { title: `🚕 ${asap ? 'ASAP lift' : 'Lift'} request from ${me.name}`, body: liftText(t), url: '/#/taxi', tag: `taxi-${t.id}` });
     return c.json(shapeTaxi(t), 201);
   });
 
@@ -817,7 +819,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     const updated = await loadTaxi(me, t.id);
     notify(c, [t.child_id], {
       title: status === 'confirmed' ? `🚕 Lift confirmed by ${me.name}` : '🚕 Sorry, no lift this time',
-      body: `${liftText(t)}${note ? ` · “${note}”` : ''}`, url: '/#/bookings/taxi', tag: `taxi-${t.id}`,
+      body: `${liftText(t)}${note ? ` · “${note}”` : ''}`, url: '/#/taxi', tag: `taxi-${t.id}`,
     });
     return c.json(shapeTaxi(updated));
   });
@@ -828,7 +830,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     if (!['pending', 'confirmed'].includes(t.status)) throw bad('This lift is already declined or cancelled');
     await run(`UPDATE taxi_bookings SET status = 'cancelled', cancelled_by = ?, updated_at = datetime('now') WHERE id = ?`, me.id, t.id);
     const to = me.role === 'child' ? await notifier.parentsOf(me.family_id) : [t.child_id];
-    notify(c, to.filter((id) => id !== me.id), { title: `🚕 Lift cancelled by ${me.name}`, body: liftText(t), url: '/#/bookings/taxi', tag: `taxi-${t.id}` });
+    notify(c, to.filter((id) => id !== me.id), { title: `🚕 Lift cancelled by ${me.name}`, body: liftText(t), url: '/#/taxi', tag: `taxi-${t.id}` });
     return c.json(shapeTaxi(await loadTaxi(me, t.id)));
   });
 
@@ -873,7 +875,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     return k;
   }
   const ownsBooking = (me, k) => me.role === 'parent' || k.user_id === me.id || k.created_by === me.id;
-  const cabanaNotify = (c, ids, k, payload) => notify(c, ids, { url: '/#/bookings/cabana', tag: `cabana-${k.id}`, ...payload });
+  const cabanaNotify = (c, ids, k, payload) => notify(c, ids, { url: '/#/cabana', tag: `cabana-${k.id}`, ...payload });
 
   app.get('/api/cabana', requireUser, async (c) => {
     const me = c.get('user');
@@ -987,6 +989,107 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     return c.json(shapeCabana(await loadCabana(me, k.id), me));
   });
 
+  // ---------- calendar feed (Taxi + Cabana) for iPhone/Google calendars ----------
+  // Each person gets a private subscription link. Kids see their own lifts and the shared Cabana; parents see everything.
+  app.get('/api/calendar/link', requireUser, async (c) => {
+    const me = c.get('user');
+    let row = await one('SELECT calendar_token FROM users WHERE id = ?', me.id);
+    if (!row.calendar_token || c.req.query('reset') === '1') {
+      row = { calendar_token: randomToken(24) };
+      await run('UPDATE users SET calendar_token = ? WHERE id = ?', row.calendar_token, me.id);
+    }
+    const url = new URL(c.req.url);
+    const https = `${url.protocol}//${url.host}/api/calendar/${row.calendar_token}.ics`;
+    return c.json({ https, webcal: https.replace(/^https?:/, 'webcal:') });
+  });
+  app.post('/api/calendar/reset', requireUser, async (c) => {
+    const me = c.get('user');
+    await run('UPDATE users SET calendar_token = ? WHERE id = ?', randomToken(24), me.id);
+    return c.json({ ok: true });
+  });
+
+  app.get('/api/calendar/:file', async (c) => {
+    await ready();
+    const token = c.req.param('file').replace(/\.ics$/, '');
+    const u = token.length >= 20 ? await one(`SELECT u.id, u.role, u.name, u.family_id, f.name AS family_name, f.time_zone, f.cabana_check_in, f.cabana_check_out
+      FROM users u JOIN families f ON f.id = u.family_id WHERE u.calendar_token = ? AND u.active = 1`, token) : null;
+    if (!u) throw new HttpError(404, 'Not found');
+    const since = new Date(now() - 60 * 864e5).toISOString().slice(0, 10);
+    const lifts = await all(`${taxiSelect} WHERE t.family_id = ? AND t.status IN ('pending','confirmed') AND t.pickup_at >= ?
+      ${u.role === 'child' ? 'AND t.child_id = ?' : ''} ORDER BY t.pickup_at`, ...[u.family_id, since, ...(u.role === 'child' ? [u.id] : [])]);
+    const stays = await all(`${cabanaSelect} WHERE k.family_id = ? AND k.status = 'active' AND k.end_date >= ? ORDER BY k.start_date`, u.family_id, since);
+    const ics = calendarFeed({ user: u, lifts, stays, host: new URL(c.req.url).host });
+    return c.body(ics, 200, {
+      'Content-Type': 'text/calendar; charset=utf-8',
+      'Content-Disposition': 'inline; filename="bank-of-dad.ics"',
+      'Cache-Control': 'private, max-age=300',
+    });
+  });
+
+  /** Convert a wall-clock time in a time zone ("2026-12-23T18:00") to a UTC Date. */
+  function zonedToUtc(local, tz) {
+    const [d, t] = local.split('T');
+    const [y, mo, da] = d.split('-').map(Number);
+    const [h, mi] = t.split(':').map(Number);
+    const want = Date.UTC(y, mo - 1, da, h, mi);
+    let guess = want;
+    const fmt = new Intl.DateTimeFormat('en-US', { timeZone: tz, year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', hourCycle: 'h23' });
+    for (let i = 0; i < 2; i++) {
+      const p = Object.fromEntries(fmt.formatToParts(new Date(guess)).map((x) => [x.type, Number(x.value)]));
+      guess += want - Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute);
+    }
+    return new Date(guess);
+  }
+  const icsTime = (date) => date.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  const icsText = (v) => String(v ?? '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
+  function fold(line) {
+    // Lines longer than 75 octets are folded (RFC 5545); fold by characters, leaving room for multi-byte ones.
+    const out = [];
+    let rest = line;
+    while ([...rest].length > 60) { const chars = [...rest]; out.push(chars.slice(0, 60).join('')); rest = ` ${chars.slice(60).join('')}`; }
+    out.push(rest);
+    return out.join('\r\n');
+  }
+  function calendarFeed({ user, lifts, stays, host }) {
+    const tz = user.time_zone;
+    const stamp = icsTime(new Date(now()));
+    const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Bank of Dad//Bookings//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
+      `X-WR-CALNAME:${icsText(`${user.family_name}: Taxi & Cabana`)}`, `X-WR-TIMEZONE:${tz}`,
+      'REFRESH-INTERVAL;VALUE=DURATION:PT1H', 'X-PUBLISHED-TTL:PT1H'];
+    const event = ({ uid, start, end, summary, description, location, tentative }) => {
+      lines.push('BEGIN:VEVENT', `UID:${uid}@${host}`, `DTSTAMP:${stamp}`, `DTSTART:${icsTime(start)}`, `DTEND:${icsTime(end)}`,
+        `SUMMARY:${icsText(summary)}`, `STATUS:${tentative ? 'TENTATIVE' : 'CONFIRMED'}`);
+      if (description) lines.push(`DESCRIPTION:${icsText(description)}`);
+      if (location) lines.push(`LOCATION:${icsText(location)}`);
+      lines.push('END:VEVENT');
+    };
+    for (const t of lifts) {
+      const waiting = t.status === 'pending';
+      const who = user.role === 'parent' ? ` (${t.child_name})` : '';
+      const start = zonedToUtc(t.pickup_at, tz);
+      event({
+        uid: `taxi-${t.id}`, start, end: new Date(start.getTime() + 30 * 6e4), location: t.from_place, tentative: waiting,
+        summary: `${waiting ? '⏳ ' : ''}🚕 ${t.asap ? 'ASAP: ' : ''}${t.from_place} → ${t.to_place}${who}`,
+        description: [waiting ? 'Waiting for a parent to confirm.' : `Confirmed${t.decided_by_name ? ` by ${t.decided_by_name}` : ''}.`, t.notes, t.decision_note && `${t.decided_by_name}: ${t.decision_note}`].filter(Boolean).join('\n'),
+      });
+      if (t.return_at) {
+        const back = zonedToUtc(t.return_at, tz);
+        event({ uid: `taxi-${t.id}-return`, start: back, end: new Date(back.getTime() + 30 * 6e4), location: t.to_place, tentative: waiting,
+          summary: `${waiting ? '⏳ ' : ''}🚕 ${t.to_place} → ${t.from_place}${who}`, description: 'Return trip' });
+      }
+    }
+    for (const k of stays) {
+      const s = shapeCabana(k, user);
+      event({
+        uid: `cabana-${k.id}`, start: zonedToUtc(s.check_in_at, tz), end: zonedToUtc(s.check_out_at, tz),
+        summary: `🏖️ Cabana: ${k.user_name}${k.user_id === user.id ? ' (you)' : ''}`,
+        description: [k.note, k.late_status === 'approved' ? `Late checkout at ${clock(k.late_checkout)}` : k.late_status === 'pending' ? `Late checkout at ${clock(k.late_checkout)} asked for` : ''].filter(Boolean).join('\n'),
+      });
+    }
+    lines.push('END:VCALENDAR');
+    return `${lines.map(fold).join('\r\n')}\r\n`;
+  }
+
   // Counts for the menu badges.
   app.get('/api/counts', requireUser, async (c) => {
     const me = c.get('user');
@@ -997,7 +1100,8 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
       parent ? one("SELECT COUNT(*) AS n FROM cabana_bookings WHERE family_id = ? AND status = 'active' AND late_status = 'pending' AND end_date >= ?", me.family_id, today(me)) : { n: 0 },
       canDecideShopping(me, shopper) ? one("SELECT COUNT(*) AS n FROM shopping_items WHERE family_id = ? AND status = 'pending'", me.family_id) : { n: 0 },
     ]);
-    return c.json({ bookings: lifts.n + late.n, shopping: shop.n });
+    const claims = parent ? await one("SELECT COUNT(*) AS n FROM expenses WHERE family_id = ? AND status = 'pending'", me.family_id) : { n: 0 };
+    return c.json({ claims: claims.n, taxi: lifts.n, cabana: late.n, bookings: lifts.n + late.n, shopping: shop.n });
   });
 
   // ---------- Mum's Shopping List ----------
