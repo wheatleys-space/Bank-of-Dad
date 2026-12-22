@@ -572,3 +572,6 @@ body:has(#chrome:empty) { padding-bottom: 0; }
   body::before { display: none; }
   .card, .tile { box-shadow: none; }
 }
+.avatar-group { font-size: .85rem; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-2); margin: .9rem 0 .45rem; }
+.avatar-choices > .avatar-group:first-child { margin-top: .2rem; }
+.avatar-pick span { text-align: center; line-height: 1.2; }

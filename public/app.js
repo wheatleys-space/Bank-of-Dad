@@ -1,6 +1,6 @@
 import { columnChart, barChart, donutChart, swatch } from './charts.js';
 import { icon } from './icons.js';
-import { avatar, AVATAR_KEYS, avatarName } from './avatars.js';
+import { avatar, avatarName, PEOPLE_KEYS, ANIMAL_KEYS } from './avatars.js';
 import { deriveKey, newCredential } from './kdf.js';
 
 // ---------------------------------------------------------------------------
@@ -280,7 +280,7 @@ function wirePushBanner(root) {
   });
 }
 
-const LOGO = `<svg viewBox="0 0 64 64" aria-hidden="true"><path d="M7 29 32 8l25 21" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><path d="M44 12h6v10" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><path d="M13 31v14M51 31v14" stroke="currentColor" stroke-width="5" stroke-linecap="round"/><circle cx="21" cy="35" r="5" fill="currentColor"/><path d="M12 50c0-6 4-9 9-9s9 3 9 9z" fill="currentColor"/><circle cx="43" cy="35" r="5" fill="#f59ac2"/><path d="M34 50c0-6 4-9 9-9s9 3 9 9z" fill="#f59ac2"/><circle cx="32" cy="30" r="6" fill="#ec4f9c"/><path d="M21 50c0-8 5-12 11-12s11 4 11 12z" fill="#ec4f9c"/><path d="M9 54q23 -8 46 0" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/></svg>`;
+const LOGO = `<svg viewBox="0 0 64 64" aria-hidden="true"><path d="M7 29 32 8l25 21" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><path d="M44 12h6v10" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 31v10M52 31v10" stroke="currentColor" stroke-width="5" stroke-linecap="round"/><circle cx="21" cy="31" r="4.6" fill="currentColor"/><path d="M13.5 50.5c0-6.8 3.4-10.5 7.5-10.5s7.5 3.7 7.5 10.5z" fill="currentColor"/><circle cx="43" cy="31" r="4.6" fill="#ec4f9c"/><path d="M35.5 50.5c0-6.8 3.4-10.5 7.5-10.5s7.5 3.7 7.5 10.5z" fill="#ec4f9c"/><circle cx="27.6" cy="38.2" r="3.6" fill="#f59ac2" stroke="#fff" stroke-width="1.2"/><path d="M21.6 51c0-5.3 2.6-8 6-8s6 2.7 6 8z" fill="#f59ac2" stroke="#fff" stroke-width="1.2" stroke-linejoin="round"/><circle cx="36.4" cy="38.2" r="3.6" fill="#9b7bf0" stroke="#fff" stroke-width="1.2"/><path d="M30.4 51c0-5.3 2.6-8 6-8s6 2.7 6 8z" fill="#9b7bf0" stroke="#fff" stroke-width="1.2" stroke-linejoin="round"/><path d="M9 55q23 -8 46 0" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/></svg>`;
 
 // ---------------------------------------------------------------------------
 // Router
@@ -1315,7 +1315,7 @@ async function viewFamily() {
       avatarPicker(m.name, m.avatar, async (key) => {
         await PATCH(`/api/members/${m.id}`, { avatar: key });
         if (m.id === state.me.id) state.me.avatar = key;
-        toast(`${m.name} is now ${/^[aeiou]/i.test(avatarName(key)) ? 'an' : 'a'} ${avatarName(key).toLowerCase()}`);
+        toast(`${m.name}'s avatar saved`);
         render();
       });
     }
@@ -1866,19 +1866,21 @@ function timeZoneOptions(current) {
 
 /** A grid of animals to pick from. */
 function avatarGrid(selected, labelledBy) {
-  return html`<div class="avatar-grid" role="group" aria-labelledby="${labelledBy}">${AVATAR_KEYS.map((k) => html`<button type="button" class="avatar-pick" data-pick="${k}" aria-pressed="${k === selected}">
-    ${raw(avatar(k, { size: 56 }))}<span>${avatarName(k)}</span></button>`)}</div>`;
+  const group = (title, keys) => html`<h3 class="avatar-group">${title}</h3>
+    <div class="avatar-grid" role="group" aria-label="${title}">${keys.map((k) => html`<button type="button" class="avatar-pick" data-pick="${k}" aria-pressed="${k === selected}">
+      ${raw(avatar(k, { size: 56 }))}<span>${avatarName(k)}</span></button>`)}</div>`;
+  return html`<div class="avatar-choices" aria-labelledby="${labelledBy}">${group('People', PEOPLE_KEYS)}${group('Animals', ANIMAL_KEYS)}</div>`;
 }
 function wireAvatarGrid(root, onPick) {
   root.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-pick]');
     if (!b) return;
-    $$('[data-pick]', b.parentElement).forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    $$('[data-pick]', b.closest('.avatar-choices')).forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
     if (onPick) await busy(b, () => onPick(b.dataset.pick));
   });
 }
 function avatarPicker(name, current, onPick) {
-  const m = modal(html`${modalHead(`Choose ${name}'s avatar`)}<p class="muted small">Tap an animal.</p>${avatarGrid(current, 'pick-h')}`.s);
+  const m = modal(html`${modalHead(`Choose ${name}'s avatar`)}<p class="muted small">Pick a person or an animal.</p>${avatarGrid(current, 'pick-h')}`.s);
   wireAvatarGrid(m.root, async (key) => { await onPick(key); m.close(); });
 }
 
@@ -1902,7 +1904,7 @@ function memberForm(m) {
     e.preventDefault();
     const f = new FormData(e.target);
     const body = { name: f.get('name'), username: f.get('username') };
-    const chosen = $('.avatar-grid [aria-pressed="true"]', modalRef.root)?.dataset.pick;
+    const chosen = $('.avatar-choices [aria-pressed="true"]', modalRef.root)?.dataset.pick;
     if (!isNew && m.id !== state.me.id) body.active = f.get('active') === 'on';
     await busy(e.submitter, async () => {
       try {
@@ -1945,7 +1947,7 @@ async function viewAccount() {
   wireAvatarGrid($('#main'), async (key) => {
     const r = await PATCH('/api/me', { avatar: key });
     state.me = r.me;
-    toast(`You're now ${/^[aeiou]/i.test(avatarName(key)) ? 'an' : 'a'} ${avatarName(key).toLowerCase()}`);
+    toast('Avatar saved');
     render();
   });
   $('#pw-form').addEventListener('submit', async (e) => {

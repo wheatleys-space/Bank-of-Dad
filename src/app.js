@@ -192,7 +192,8 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
   // ---------- avatars ----------
   // Everyone gets an animal. Until one is chosen, a few names have their own, and everyone else
   // gets one picked from their id so it stays the same.
-  const AVATARS = ['giraffe', 'elephant', 'koala', 'rabbit', 'fox', 'panda', 'lion', 'bear'];
+  const AVATARS = ['giraffe', 'elephant', 'koala', 'rabbit', 'fox', 'panda', 'lion', 'bear',
+    'blonde-long', 'blonde-ponytail', 'strawberry-long', 'strawberry-braid', 'shaved', 'shaved-stubble', 'dark-long', 'dark-bun'];
   const NAMED = { mel: 'giraffe', mum: 'giraffe', mom: 'giraffe', dave: 'elephant', david: 'elephant', dad: 'elephant', lana: 'koala', izzy: 'rabbit', isabel: 'rabbit', isabella: 'rabbit' };
   const SPARE = ['fox', 'panda', 'lion', 'bear'];
   function avatarOf(u) {

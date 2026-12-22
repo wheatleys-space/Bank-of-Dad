@@ -43,7 +43,7 @@ npm test
 
 Everyone starts on **Home**: a greeting with the family's animal avatars, tiles for what needs attention (claims to approve, the shopping list, what's owed, booking requests), recent activity and quick actions. The menu sits at the bottom of the screen: **Home**, **Expenses**, **Taxi**, **Cabana**, **Shop**, and **Family** for parents. Inside Expenses, a row of buttons at the top switches between its pages (To review, Pay up, All claims, Payments, Stats for parents; My claims, New claim, Payments, My spending for kids). Badges show what's waiting for you.
 
-**Avatars.** Everyone has an animal. Mel starts as a giraffe, Dave an elephant, Lana a koala and Izzy a rabbit; anyone else gets a fox, panda, lion or bear. Change your own on your account page (tap your avatar, top right), or anyone's on the Family page by tapping their avatar.
+**Avatars.** Everyone starts as an animal: Mel a giraffe, Dave an elephant, Lana a koala and Izzy a rabbit; anyone else gets a fox, panda, lion or bear. There are also eight people to choose from (long or tied-up blonde hair, strawberry blonde long or braided, shaved head with or without stubble, long dark hair or a bun with freckles). Change your own on your account page (tap your avatar, top right), or anyone's on the Family page by tapping their avatar.
 
 ## Dad's Taxi and the Cabana
 
