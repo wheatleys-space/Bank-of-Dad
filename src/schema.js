@@ -1,7 +1,7 @@
 // Database schema. The same SQL runs on Cloudflare D1 and, for local use and tests, on Node's built-in SQLite.
 // Each statement is applied with CREATE ... IF NOT EXISTS, so this is safe to run on every cold start.
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS families (
@@ -86,7 +86,8 @@ CREATE TABLE IF NOT EXISTS notify_prefs (
   new_claims INTEGER NOT NULL DEFAULT 1,
   decisions  INTEGER NOT NULL DEFAULT 1,
   payments   INTEGER NOT NULL DEFAULT 1,
-  reminders  INTEGER NOT NULL DEFAULT 1
+  reminders  INTEGER NOT NULL DEFAULT 1,
+  bookings   INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS notify_queue (
   id         INTEGER PRIMARY KEY,
@@ -103,6 +104,37 @@ CREATE TABLE IF NOT EXISTS fx_rates (
   fetched_at TEXT NOT NULL,
   PRIMARY KEY (day, base, quote)
 );
+CREATE TABLE IF NOT EXISTS taxi_bookings (
+  id            INTEGER PRIMARY KEY,
+  family_id     INTEGER NOT NULL REFERENCES families(id),
+  child_id      INTEGER NOT NULL REFERENCES users(id),
+  created_by    INTEGER NOT NULL REFERENCES users(id),
+  pickup_at     TEXT NOT NULL,
+  from_place    TEXT NOT NULL,
+  to_place      TEXT NOT NULL,
+  return_at     TEXT,
+  notes         TEXT,
+  status        TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','confirmed','declined','cancelled')),
+  decided_by    INTEGER REFERENCES users(id),
+  decision_note TEXT,
+  decided_at    TEXT,
+  cancelled_by  INTEGER REFERENCES users(id),
+  created_at    TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at    TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS cabana_bookings (
+  id           INTEGER PRIMARY KEY,
+  family_id    INTEGER NOT NULL REFERENCES families(id),
+  user_id      INTEGER NOT NULL REFERENCES users(id),
+  created_by   INTEGER NOT NULL REFERENCES users(id),
+  start_date   TEXT NOT NULL,
+  end_date     TEXT NOT NULL,
+  note         TEXT,
+  status       TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','cancelled')),
+  cancelled_by INTEGER REFERENCES users(id),
+  cancelled_at TEXT,
+  created_at   TEXT NOT NULL DEFAULT (datetime('now'))
+);
 CREATE TABLE IF NOT EXISTS app_settings (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -112,14 +144,28 @@ CREATE INDEX IF NOT EXISTS idx_expenses_child ON expenses(child_id);
 CREATE INDEX IF NOT EXISTS idx_expenses_receipt ON expenses(receipt_file);
 CREATE INDEX IF NOT EXISTS idx_payments_child ON payments(child_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
-CREATE INDEX IF NOT EXISTS idx_notify_queue_child ON notify_queue(child_id)
+CREATE INDEX IF NOT EXISTS idx_notify_queue_child ON notify_queue(child_id);
+CREATE INDEX IF NOT EXISTS idx_taxi_family_pickup ON taxi_bookings(family_id, pickup_at);
+CREATE INDEX IF NOT EXISTS idx_cabana_family_dates ON cabana_bookings(family_id, start_date, end_date)
 `;
+
+/** Columns added after the first release, for databases created before them. */
+const ADDED_COLUMNS = [
+  'ALTER TABLE notify_prefs ADD COLUMN bookings INTEGER NOT NULL DEFAULT 1',
+];
 
 export const STATEMENTS = SCHEMA.split(';').map((s) => s.trim()).filter(Boolean);
 
 /** Create any missing tables. D1 runs a batch atomically, in one round trip. */
 export async function ensureSchema(db) {
   await db.batch(STATEMENTS.map((sql) => db.prepare(sql)));
+  const stored = await db.prepare("SELECT value FROM app_settings WHERE key = 'schema_version'").first();
+  if (Number(stored?.value || 0) >= SCHEMA_VERSION) return;
+  for (const sql of ADDED_COLUMNS) {
+    try { await db.prepare(sql).run(); } catch (err) {
+      if (!/duplicate column/i.test(String(err?.message || err) + String(err?.cause?.message || ''))) throw err;
+    }
+  }
   await db.prepare("INSERT INTO app_settings (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
     .bind(String(SCHEMA_VERSION)).run();
 }

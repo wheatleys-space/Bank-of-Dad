@@ -84,6 +84,18 @@ if (!remote) {
   for (const [childId, ids] of Object.entries(byKid)) {
     await call('dad', 'POST', '/api/payments', { child_id: Number(childId), expense_ids: ids, method: 'Bank transfer', reference: 'Monthly refund' });
   }
+  // Bookings: a few lifts for Dad's Taxi and some Cabana stays.
+  const day = (n) => { const d = new Date(now.getTime() + n * 864e5); return new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
+  const lift = async (kid, n, time, from, to, extra = {}) => call(kid, 'POST', '/api/taxi', { pickup_at: `${day(n)}T${time}`, from_place: from, to_place: to, ...extra });
+  const l1 = await lift('amy', 1, '16:30', 'School', 'Netball practice', { return_at: `${day(1)}T18:00` });
+  await lift('ben', 2, '19:00', 'Home', "Josh's house", { notes: 'Sleepover, back tomorrow' });
+  const l3 = await lift('cleo', 3, '09:15', 'Home', 'Swimming pool');
+  await call('dad', 'POST', `/api/taxi/${l1.id}/decision`, { decision: 'confirm', note: "I'll be at the side gate" });
+  await call('dad', 'POST', `/api/taxi/${l3.id}/decision`, { decision: 'decline', note: 'Mum can take you this time' });
+  await call('amy', 'POST', '/api/cabana', { start_date: day(4), end_date: day(6), note: 'Sleepover with Mia' });
+  await call('ben', 'POST', '/api/cabana', { start_date: day(9), end_date: day(9), note: 'Gaming day' });
+  await call('cleo', 'POST', '/api/cabana', { start_date: day(13), end_date: day(16), note: 'Cousins visiting' });
+
   local?.db.close();
   console.log(`Demo data written to ${remote || dataDir}`);
   console.log('Log in as dad / password123, or amy / 1111, ben / 2222, cleo / 3333');

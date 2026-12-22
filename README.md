@@ -39,6 +39,15 @@ Log in as `dad` / `password123`, or as a kid: `amy` / `1111`, `ben` / `2222`, `c
 npm test
 ```
 
+## Bookings: Dad's Taxi and the Cabana
+
+The **Book** button holds two shared booking pages.
+
+- **🚕 Dad's Taxi.** A kid asks for a lift: the day, pick-up time, from, to, an optional return trip and notes. Parents get a notification and **Confirm** or **Decline** it, with an optional message, and the kid is told the answer. Kids can cancel their own requests, and parents can cancel a confirmed lift. A lift a parent books for a kid is confirmed straight away. The menu button shows how many requests are waiting.
+- **🏖️ The Cabana.** Booked by whole days, first come, first served. Everyone sees the same calendar showing who has it when, colour-coded by person. Days that overlap an existing booking are refused with a message saying who has it. Kids can cancel their own bookings; parents can cancel any booking and can book it for anyone. Parents are notified of new bookings and cancellations, and whoever a booking is for is told if someone else changes it.
+
+Booking notifications can be switched off on the ⚙️ account page like the others.
+
 ## Configuration
 
 On Cloudflare, these are set under **Settings → Variables and Secrets**. With Node, they're environment variables.

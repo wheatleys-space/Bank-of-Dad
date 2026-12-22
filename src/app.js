@@ -691,13 +691,181 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     const cur = await notifier.prefs(me.id);
     const b = await body(c);
     const next = Object.fromEntries(PREF_KEYS.map((k) => [k, b[k] !== undefined ? (b[k] ? 1 : 0) : (cur[k] ? 1 : 0)]));
-    await run(`INSERT INTO notify_prefs (user_id, new_claims, decisions, payments, reminders) VALUES (?, ?, ?, ?, ?)
+    await run(`INSERT INTO notify_prefs (user_id, new_claims, decisions, payments, reminders, bookings) VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT(user_id) DO UPDATE SET new_claims = excluded.new_claims, decisions = excluded.decisions,
-      payments = excluded.payments, reminders = excluded.reminders`, me.id, next.new_claims, next.decisions, next.payments, next.reminders);
+      payments = excluded.payments, reminders = excluded.reminders, bookings = excluded.bookings`,
+    me.id, next.new_claims, next.decisions, next.payments, next.reminders, next.bookings);
     return c.json(await notifier.prefs(me.id));
   });
 
   app.post('/api/reminders/send', requireParent, async (c) => c.json(await notifier.sendReminders(c.get('user').family_id)));
+
+  // ---------- bookings: Dad's Taxi and the Cabana ----------
+  const nowLocal = (user) => {
+    const p = new Intl.DateTimeFormat('en-CA', { timeZone: user.time_zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+      .formatToParts(new Date(now()));
+    const g = (t) => p.find((x) => x.type === t).value;
+    return `${g('year')}-${g('month')}-${g('day')}T${g('hour')}:${g('minute')}`;
+  };
+  function localDateTime(v, field) {
+    const s = String(v ?? '');
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(s) || Number.isNaN(Date.parse(`${s}:00Z`))) throw bad(`${field} needs a date and time`);
+    return s;
+  }
+  const dayName = (iso) => new Date(`${iso.slice(0, 10)}T12:00:00Z`).toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+  const timeName = (iso) => {
+    const [h, m] = iso.slice(11, 16).split(':').map(Number);
+    return `${h % 12 || 12}${m ? `:${String(m).padStart(2, '0')}` : ''}${h < 12 ? 'am' : 'pm'}`;
+  };
+  const when = (iso) => `${dayName(iso)}, ${timeName(iso)}`;
+  const dayRange = (a, b) => (a === b ? dayName(a) : `${dayName(a)} – ${dayName(b)}`);
+  const notify = (c, userIds, payload) => later(c, () => notifier.sendToUsers(userIds, payload, 'bookings'));
+
+  const taxiSelect = `SELECT t.*, c.name AS child_name, d.name AS decided_by_name, x.name AS cancelled_by_name
+    FROM taxi_bookings t JOIN users c ON c.id = t.child_id LEFT JOIN users d ON d.id = t.decided_by LEFT JOIN users x ON x.id = t.cancelled_by`;
+  const shapeTaxi = (t) => ({
+    id: t.id, child_id: t.child_id, child_name: t.child_name, pickup_at: t.pickup_at, return_at: t.return_at,
+    from_place: t.from_place, to_place: t.to_place, notes: t.notes, status: t.status,
+    decided_by_name: t.decided_by_name, decision_note: t.decision_note, cancelled_by_name: t.cancelled_by_name,
+    created_by: t.created_by, created_at: t.created_at,
+  });
+  async function loadTaxi(me, id) {
+    const t = await one(`${taxiSelect} WHERE t.id = ? AND t.family_id = ?`, intId(id), me.family_id);
+    if (!t || (me.role === 'child' && t.child_id !== me.id)) throw new HttpError(404, 'Booking not found');
+    return t;
+  }
+  const liftText = (t) => `${when(t.pickup_at)} · ${t.from_place} → ${t.to_place}${t.return_at ? ` (back ${timeName(t.return_at)})` : ''}`;
+
+  app.get('/api/taxi', requireUser, async (c) => {
+    const me = c.get('user');
+    const where = ['t.family_id = ?'];
+    const args = [me.family_id];
+    if (me.role === 'child') { where.push('t.child_id = ?'); args.push(me.id); }
+    const scope = c.req.query('scope') || 'upcoming';
+    const cutoff = nowLocal(me);
+    if (scope === 'pending') { where.push("t.status = 'pending'", 't.pickup_at >= ?'); args.push(cutoff.slice(0, 10)); }
+    else if (scope === 'past') { where.push('t.pickup_at < ?'); args.push(cutoff.slice(0, 10)); }
+    else { where.push('t.pickup_at >= ?'); args.push(cutoff.slice(0, 10)); }
+    const rows = await all(`${taxiSelect} WHERE ${where.join(' AND ')} ORDER BY t.pickup_at ${scope === 'past' ? 'DESC' : 'ASC'} LIMIT 200`, ...args);
+    return c.json(rows.map(shapeTaxi));
+  });
+
+  app.post('/api/taxi', requireUser, async (c) => {
+    const me = c.get('user');
+    const b = await body(c);
+    const child = me.role === 'child' ? { id: me.id, name: me.name } : await getChild(me.family_id, b.child_id);
+    const pickup = localDateTime(b.pickup_at, 'Pick-up');
+    if (pickup < nowLocal(me)) throw bad('That pick-up time has already passed');
+    const ret = b.return_at ? localDateTime(b.return_at, 'Return') : null;
+    if (ret && ret <= pickup) throw bad('The return trip must be after the pick-up');
+    const from = str(b.from_place, 'Pick-up place', { max: 120 });
+    const to = str(b.to_place, 'Drop-off place', { max: 120 });
+    const notes = str(b.notes, 'Notes', { max: 500, required: false });
+    const byParent = me.role === 'parent';
+    const r = await run(`INSERT INTO taxi_bookings (family_id, child_id, created_by, pickup_at, from_place, to_place, return_at, notes, status, decided_by, decided_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${byParent ? "datetime('now')" : 'NULL'})`,
+    me.family_id, child.id, me.id, pickup, from, to, ret, notes, byParent ? 'confirmed' : 'pending', byParent ? me.id : null);
+    const t = await loadTaxi(me, r.meta.last_row_id);
+    if (byParent) notify(c, [child.id], { title: `🚕 Lift booked for you`, body: liftText(t), url: '/#/bookings/taxi', tag: `taxi-${t.id}` });
+    else notify(c, await notifier.parentsOf(me.family_id), { title: `🚕 Lift request from ${me.name}`, body: liftText(t), url: '/#/bookings/taxi', tag: `taxi-${t.id}` });
+    return c.json(shapeTaxi(t), 201);
+  });
+
+  app.post('/api/taxi/:id/decision', requireParent, async (c) => {
+    const me = c.get('user');
+    const t = await loadTaxi(me, c.req.param('id'));
+    const b = await body(c);
+    if (!['confirm', 'decline'].includes(b.decision)) throw bad('Decision must be confirm or decline');
+    if (t.status !== 'pending') throw bad('This lift has already been answered');
+    const note = str(b.note, 'Note', { max: 300, required: false });
+    const status = b.decision === 'confirm' ? 'confirmed' : 'declined';
+    await run(`UPDATE taxi_bookings SET status = ?, decided_by = ?, decision_note = ?, decided_at = datetime('now'), updated_at = datetime('now')
+      WHERE id = ? AND status = 'pending'`, status, me.id, note, t.id);
+    const updated = await loadTaxi(me, t.id);
+    notify(c, [t.child_id], {
+      title: status === 'confirmed' ? `🚕 Lift confirmed by ${me.name}` : '🚕 Sorry, no lift this time',
+      body: `${liftText(t)}${note ? ` · “${note}”` : ''}`, url: '/#/bookings/taxi', tag: `taxi-${t.id}`,
+    });
+    return c.json(shapeTaxi(updated));
+  });
+
+  app.post('/api/taxi/:id/cancel', requireUser, async (c) => {
+    const me = c.get('user');
+    const t = await loadTaxi(me, c.req.param('id'));
+    if (!['pending', 'confirmed'].includes(t.status)) throw bad('This lift is already declined or cancelled');
+    await run(`UPDATE taxi_bookings SET status = 'cancelled', cancelled_by = ?, updated_at = datetime('now') WHERE id = ?`, me.id, t.id);
+    const to = me.role === 'child' ? await notifier.parentsOf(me.family_id) : [t.child_id];
+    notify(c, to.filter((id) => id !== me.id), { title: `🚕 Lift cancelled by ${me.name}`, body: liftText(t), url: '/#/bookings/taxi', tag: `taxi-${t.id}` });
+    return c.json(shapeTaxi(await loadTaxi(me, t.id)));
+  });
+
+  const cabanaSelect = `SELECT k.*, u.name AS user_name, x.name AS cancelled_by_name
+    FROM cabana_bookings k JOIN users u ON u.id = k.user_id LEFT JOIN users x ON x.id = k.cancelled_by`;
+  const shapeCabana = (k) => ({
+    id: k.id, user_id: k.user_id, user_name: k.user_name, created_by: k.created_by,
+    start_date: k.start_date, end_date: k.end_date, note: k.note, status: k.status, cancelled_by_name: k.cancelled_by_name,
+  });
+
+  app.get('/api/cabana', requireUser, async (c) => {
+    const me = c.get('user');
+    // The Cabana calendar is shared: everyone in the family sees who has it when.
+    const from = c.req.query('from') ? isoDate(c.req.query('from'), 'From') : today(me);
+    const to = c.req.query('to') ? isoDate(c.req.query('to'), 'To') : '9999-12-31';
+    const rows = await all(`${cabanaSelect} WHERE k.family_id = ? AND k.status = 'active' AND k.end_date >= ? AND k.start_date <= ?
+      ORDER BY k.start_date LIMIT 500`, me.family_id, from, to);
+    return c.json(rows.map(shapeCabana));
+  });
+
+  app.post('/api/cabana', requireUser, async (c) => {
+    const me = c.get('user');
+    const b = await body(c);
+    let who = { id: me.id, name: me.name };
+    if (me.role === 'parent' && b.user_id !== undefined && intId(b.user_id) !== me.id) {
+      who = await one('SELECT id, name FROM users WHERE id = ? AND family_id = ? AND active = 1', intId(b.user_id), me.family_id);
+      if (!who) throw bad('Unknown family member');
+    }
+    const start = isoDate(b.start_date, 'First day');
+    const end = isoDate(b.end_date || b.start_date, 'Last day');
+    if (start < today(me)) throw bad("You can't book days that have already gone");
+    if (end < start) throw bad('The last day must be on or after the first day');
+    if ((Date.parse(end) - Date.parse(start)) / 864e5 > 60) throw bad('A booking can be at most 60 days');
+    const note = str(b.note, 'Note', { max: 300, required: false });
+    // First come, first served: the insert only happens if no active booking overlaps.
+    const r = await run(`INSERT INTO cabana_bookings (family_id, user_id, created_by, start_date, end_date, note)
+      SELECT ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM cabana_bookings
+        WHERE family_id = ? AND status = 'active' AND start_date <= ? AND end_date >= ?)`,
+    me.family_id, who.id, me.id, start, end, note, me.family_id, end, start);
+    if (r.meta.changes !== 1) {
+      const clash = await one(`${cabanaSelect} WHERE k.family_id = ? AND k.status = 'active' AND k.start_date <= ? AND k.end_date >= ? ORDER BY k.start_date LIMIT 1`,
+        me.family_id, end, start);
+      throw new HttpError(409, clash ? `Sorry, ${clash.user_name} already has the Cabana ${dayRange(clash.start_date, clash.end_date)}.` : 'Those days are already booked.');
+    }
+    const k = await one(`${cabanaSelect} WHERE k.id = ?`, r.meta.last_row_id);
+    const others = (await all('SELECT id FROM users WHERE family_id = ? AND active = 1 AND id != ?', me.family_id, me.id)).map((u) => u.id);
+    const parents = await notifier.parentsOf(me.family_id);
+    // Parents hear about every booking; whoever it's for hears if someone else booked it for them.
+    const toNotify = others.filter((id) => parents.includes(id) || id === who.id);
+    notify(c, toNotify, {
+      title: `🏖️ ${who.id === me.id ? me.name : `${me.name} booked ${who.name}`} ${who.id === me.id ? 'booked' : 'into'} the Cabana`,
+      body: `${dayRange(start, end)}${note ? ` · ${note}` : ''}`, url: '/#/bookings/cabana', tag: `cabana-${k.id}`,
+    });
+    return c.json(shapeCabana(k), 201);
+  });
+
+  app.post('/api/cabana/:id/cancel', requireUser, async (c) => {
+    const me = c.get('user');
+    const k = await one(`${cabanaSelect} WHERE k.id = ? AND k.family_id = ?`, intId(c.req.param('id')), me.family_id);
+    if (!k) throw new HttpError(404, 'Booking not found');
+    if (me.role !== 'parent' && k.user_id !== me.id && k.created_by !== me.id) throw new HttpError(403, 'You can only cancel your own bookings');
+    if (k.status !== 'active') throw bad('This booking is already cancelled');
+    await run(`UPDATE cabana_bookings SET status = 'cancelled', cancelled_by = ?, cancelled_at = datetime('now') WHERE id = ?`, me.id, k.id);
+    if (k.user_id !== me.id) {
+      notify(c, [k.user_id], { title: `🏖️ ${me.name} cancelled your Cabana booking`, body: dayRange(k.start_date, k.end_date), url: '/#/bookings/cabana', tag: `cabana-${k.id}` });
+    } else if (me.role === 'child') {
+      notify(c, await notifier.parentsOf(me.family_id), { title: `🏖️ ${me.name} cancelled their Cabana booking`, body: dayRange(k.start_date, k.end_date), url: '/#/bookings/cabana', tag: `cabana-${k.id}` });
+    }
+    return c.json(shapeCabana(await one(`${cabanaSelect} WHERE k.id = ?`, k.id)));
+  });
 
   // ---------- analytics ----------
   function filters(c) {

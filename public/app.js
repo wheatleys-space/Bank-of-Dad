@@ -28,7 +28,7 @@ const CAT_EMOJI = {
 const STATUS = {
   pending: { label: 'Waiting', icon: '⏳' },
   approved: { label: 'Approved', icon: '✔' },
-  paid: { label: 'Paid', icon: '💷' },
+  paid: { label: 'Paid', icon: '💸' },
   rejected: { label: 'Not approved', icon: '✖' },
 };
 const pill = (s) => html`<span class="pill ${s}"><span aria-hidden="true">${STATUS[s].icon}</span>${STATUS[s].label}</span>`;
@@ -286,6 +286,7 @@ const ROUTES = [
   { re: /^\/payments$/, view: viewPayments },
   { re: /^\/insights$/, view: viewInsights },
   { re: /^\/family$/, view: viewFamily, role: 'parent' },
+  { re: /^\/bookings(?:\/(taxi|cabana))?$/, view: viewBookings },
   { re: /^\/account$/, view: viewAccount },
 ];
 
@@ -333,6 +334,7 @@ async function refreshMeta() {
     const bal = await GET('/api/balances');
     state.children = bal;
     state.pendingCount = bal.reduce((s, b) => s + b.pending_count, 0);
+    state.pendingLifts = (await GET('/api/taxi?scope=pending').catch(() => [])).length;
   }
 }
 
@@ -342,9 +344,11 @@ async function renderChrome(path) {
   await refreshMeta().catch(() => {});
   const me = state.me;
   const tabs = me.role === 'parent'
-    ? [['/review', '📥', 'To review', state.pendingCount], ['/pay', '💸', 'Pay up'], ['/claims', '🧾', 'All claims'],
-      ['/payments', '📒', 'Payments'], ['/insights', '📊', 'Insights'], ['/family', '👨‍👩‍👧', 'Family']]
-    : [['/home', '🧾', 'My claims'], ['/new', '➕', 'New claim'], ['/payments', '📒', 'Payments'], ['/insights', '📊', 'My spending']];
+    ? [['/review', '📥', 'To review', state.pendingCount, 'Review'], ['/pay', '💸', 'Pay up'], ['/claims', '🧾', 'All claims', 0, 'Claims'],
+      ['/payments', '📒', 'Payments', 0, 'Paid'], ['/insights', '📊', 'Insights', 0, 'Stats'], ['/bookings', '📅', 'Bookings', state.pendingLifts, 'Book'],
+      ['/family', '👨‍👩‍👧', 'Family']]
+    : [['/home', '🧾', 'My claims', 0, 'Claims'], ['/new', '➕', 'New claim', 0, 'New'], ['/bookings', '📅', 'Bookings', 0, 'Book'],
+      ['/payments', '📒', 'Payments', 0, 'Paid'], ['/insights', '📊', 'My spending', 0, 'Spending']];
   chrome.innerHTML = html`
     <header class="topbar"><div class="topbar-inner">
       <a class="logo" href="#/">${raw(LOGO)}<span>Bank of Dad<small>${me.family.name}</small></span></a>
@@ -353,8 +357,8 @@ async function renderChrome(path) {
         <button class="btn small" data-logout>Log out</button></div>
     </div></header>
     <nav class="tabs" aria-label="Main"><div class="tabs-inner">
-      ${tabs.map(([href, icon, label, count]) => html`<a href="#${href}" ${raw(path.startsWith(href) && !(href === '/claims' && path.endsWith('/edit')) ? 'aria-current="page"' : '')}>
-        <span class="ico" aria-hidden="true">${icon}</span><span class="lbl">${label}</span>${count ? html`<span class="badge" aria-label="${count} waiting">${count}</span>` : ''}</a>`)}
+      ${tabs.map(([href, icon, label, count, short]) => html`<a href="#${href}" ${raw(path.startsWith(href) && !(href === '/claims' && path.endsWith('/edit')) ? 'aria-current="page"' : '')}>
+        <span class="ico" aria-hidden="true">${icon}</span><span class="lbl">${label}</span><span class="lbl-short" aria-hidden="true">${short || label}</span>${count ? html`<span class="badge" aria-label="${count} waiting">${count}</span>` : ''}</a>`)}
     </div></nav>`.s;
   $('[data-logout]', chrome).addEventListener('click', async () => {
     const sub = await pushSubscription().catch(() => null);
@@ -1168,6 +1172,234 @@ async function viewFamily() {
   });
 }
 
+// ---------------------------------------------------------------------------
+// Bookings: Dad's Taxi and the Cabana
+// ---------------------------------------------------------------------------
+const BOOKING_TAB_KEY = 'bod_bookings_tab';
+const TAXI_STATUS = {
+  pending: ['pending', '⏳', 'Waiting for Dad'],
+  confirmed: ['approved', '✔', 'Confirmed'],
+  declined: ['rejected', '✖', 'Declined'],
+  cancelled: ['rejected', '⊘', 'Cancelled'],
+};
+const taxiPill = (s) => { const [cls, icon, label] = TAXI_STATUS[s]; return html`<span class="pill ${cls}"><span aria-hidden="true">${icon}</span>${label}</span>`; };
+const fmtDay = (iso) => new Date(`${iso.slice(0, 10)}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+const fmtTime = (iso) => new Date(`${iso.slice(0, 10)}T${iso.slice(11, 16)}:00`).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+const fmtDays = (a, b) => (a === b ? fmtDay(a) : `${fmtDay(a)} – ${fmtDay(b)}`);
+const addDays = (iso, n) => { const d = new Date(`${iso}T12:00:00`); d.setDate(d.getDate() + n); return isoOf(d); };
+const personColour = (id) => `who-${((id - 1) % 8) + 1}`;
+
+async function viewBookings(tab) {
+  const current = tab || localStorage.getItem(BOOKING_TAB_KEY) || 'taxi';
+  if (!tab) { go(`/bookings/${current}`); return; }
+  localStorage.setItem(BOOKING_TAB_KEY, tab);
+  const main = $('#main');
+  main.innerHTML = html`
+    <div class="page-head"><h1>Bookings</h1></div>
+    <div class="segmented" role="group" aria-label="What to book">
+      <button type="button" data-tab="taxi" aria-pressed="${tab === 'taxi'}">🚕 Dad's Taxi</button>
+      <button type="button" data-tab="cabana" aria-pressed="${tab === 'cabana'}">🏖️ The Cabana</button>
+    </div>
+    <div id="booking-body"><p class="muted">Loading…</p></div>`.s;
+  $$('[data-tab]', main).forEach((b) => b.addEventListener('click', () => go(`/bookings/${b.dataset.tab}`)));
+  if (tab === 'taxi') await drawTaxi($('#booking-body'));
+  else await drawCabana($('#booking-body'));
+}
+
+async function drawTaxi(box) {
+  const parent = state.me.role === 'parent';
+  const [upcoming, past] = await Promise.all([GET('/api/taxi?scope=upcoming'), GET('/api/taxi?scope=past')]);
+  const kids = parent ? (state.children || []).filter((k) => k.active) : [];
+  const item = (t) => {
+    const mine = !parent && t.child_id === state.me.id;
+    const canCancel = parent ? t.status === 'confirmed' : mine && ['pending', 'confirmed'].includes(t.status);
+    return html`<li class="booking"><span class="emoji" aria-hidden="true">🚕</span>
+      <div class="main"><span class="title">${t.from_place} → ${t.to_place}</span>
+        <span class="meta">${fmtDay(t.pickup_at)} · ${fmtTime(t.pickup_at)}${t.return_at ? ` · back ${fmtTime(t.return_at)}` : ''}${parent ? ` · ${t.child_name}` : ''}</span>
+        ${t.notes ? html`<span class="meta">📝 ${t.notes}</span>` : ''}
+        ${t.decision_note ? html`<span class="meta">💬 ${t.decided_by_name}: “${t.decision_note}”</span>` : ''}
+        ${t.status === 'cancelled' && t.cancelled_by_name ? html`<span class="meta">Cancelled by ${t.cancelled_by_name}</span>` : ''}</div>
+      <div class="side">${taxiPill(t.status)}</div>
+      ${(parent && t.status === 'pending') || canCancel ? html`<div class="row actions">
+          ${parent && t.status === 'pending' ? html`<button class="btn small primary" data-confirm="${t.id}">✔ Confirm</button><button class="btn small" data-decline="${t.id}">✖ Decline</button>` : ''}
+          ${canCancel ? html`<button class="btn small danger" data-cancel="${t.id}">Cancel</button>` : ''}
+        </div>` : ''}</li>`;
+  };
+  // Suggest the next whole hour; late at night, suggest 8am tomorrow instead.
+  const later = new Date(Date.now() + 60 * 6e4);
+  if (later.getHours() >= 21 || later.getDate() !== new Date().getDate()) {
+    if (later.getDate() === new Date().getDate()) later.setDate(later.getDate() + 1);
+    later.setHours(8);
+  }
+  const startDay = isoOf(later);
+  box.innerHTML = html`
+    <div class="grid grid-2">
+      <section class="card"><h2>${parent ? '🚕 Book a lift' : '🚕 Ask Dad for a lift'}</h2>
+        <form id="taxi-form" novalidate>
+          ${parent ? html`<div class="field"><label for="tx-kid">Who for</label><select id="tx-kid" name="child_id" required>
+            ${kids.map((k) => html`<option value="${k.child_id}">${k.name}</option>`)}</select></div>` : ''}
+          <div class="inline-fields">
+            <div class="field"><label for="tx-date">Day</label><input id="tx-date" name="date" type="date" min="${todayISO()}" value="${startDay}" required></div>
+            <div class="field"><label for="tx-time">Pick-up time</label><input id="tx-time" name="time" type="time" value="${String(later.getHours()).padStart(2, '0')}:00" required></div>
+          </div>
+          <div class="field"><label for="tx-from">From</label><input id="tx-from" name="from_place" maxlength="120" placeholder="e.g. School" required autocomplete="off"></div>
+          <div class="field"><label for="tx-to">To</label><input id="tx-to" name="to_place" maxlength="120" placeholder="e.g. Home" required autocomplete="off"></div>
+          <div class="field"><label class="row"><input type="checkbox" id="tx-ret-on"> Return trip too</label></div>
+          <div class="field hidden" id="tx-ret-field"><label for="tx-ret">Pick me up again at</label><input id="tx-ret" name="return_time" type="time"></div>
+          <div class="field"><label for="tx-notes">Notes <span class="muted">(optional)</span></label><input id="tx-notes" name="notes" maxlength="500" placeholder="e.g. Bringing a friend"></div>
+          <p class="error-text" id="tx-err"></p>
+          <button class="btn primary">${parent ? 'Book it' : 'Send request'}</button>
+        </form></section>
+      <section class="card"><h2>Coming up</h2>
+        ${upcoming.length ? html`<ul class="list bookings">${upcoming.map(item)}</ul>` : html`<p class="muted">No lifts booked.</p>`}
+        ${past.length ? html`<details class="table-view"><summary>Earlier lifts (${past.length})</summary><ul class="list bookings">${past.map(item)}</ul></details>` : ''}
+      </section>
+    </div>`.s;
+  if (parent && !kids.length) $('#taxi-form').innerHTML = html`<p class="muted">Add a child on the Family page first.</p>`.s;
+  $('#tx-ret-on')?.addEventListener('change', (e) => {
+    $('#tx-ret-field').classList.toggle('hidden', !e.target.checked);
+    if (e.target.checked && !$('#tx-ret').value) {
+      const [h, m] = $('#tx-time').value.split(':').map(Number);
+      $('#tx-ret').value = `${String(Math.min(h + 2, 23)).padStart(2, '0')}:${String(m || 0).padStart(2, '0')}`;
+    }
+  });
+  $('#taxi-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.target));
+    await busy(e.submitter, async () => {
+      try {
+        if (!f.date || !f.time) throw new Error('Choose the day and time');
+        const body = {
+          pickup_at: `${f.date}T${f.time}`, from_place: f.from_place, to_place: f.to_place, notes: f.notes,
+          return_at: $('#tx-ret-on').checked && f.return_time ? `${f.date}T${f.return_time}` : undefined,
+        };
+        if (parent) body.child_id = Number(f.child_id);
+        await POST('/api/taxi', body);
+        toast(parent ? 'Lift booked' : 'Request sent to Dad 🚕');
+        render();
+      } catch (err) { $('#tx-err').textContent = err.message; }
+    });
+  });
+  box.addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-confirm], [data-decline], [data-cancel]');
+    if (!btn) return;
+    if (btn.dataset.confirm) await busy(btn, async () => { await POST(`/api/taxi/${btn.dataset.confirm}/decision`, { decision: 'confirm' }); toast('Lift confirmed'); render(); });
+    if (btn.dataset.decline) {
+      const m = modal(html`${modalHead('Decline this lift?')}
+        <form id="dec-form"><div class="field"><label for="dec-note">Message <span class="muted">(optional)</span></label>
+          <input id="dec-note" maxlength="300" placeholder="e.g. Can you get the bus this time?"></div>
+          <div class="row"><button class="btn danger solid">Decline</button><button type="button" class="btn" data-close>Back</button></div></form>`.s);
+      $('#dec-form', m.root).addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        await busy(ev.submitter, async () => {
+          await POST(`/api/taxi/${btn.dataset.decline}/decision`, { decision: 'decline', note: $('#dec-note', m.root).value });
+          m.close(); toast('Lift declined'); render();
+        });
+      });
+    }
+    if (btn.dataset.cancel && await confirmBox('Cancel this lift?', { ok: 'Cancel lift', danger: true })) {
+      await busy(btn, async () => { await POST(`/api/taxi/${btn.dataset.cancel}/cancel`); toast('Lift cancelled'); render(); });
+    }
+  });
+}
+
+async function drawCabana(box) {
+  const parent = state.me.role === 'parent';
+  const [bookings, fam] = await Promise.all([GET(`/api/cabana?from=${addDays(todayISO(), -62)}`), parent ? GET('/api/family') : null]);
+  const people = parent ? fam.members.filter((m) => m.active) : [];
+  const byDay = new Map();
+  for (const k of bookings) for (let d = k.start_date; d <= k.end_date; d = addDays(d, 1)) byDay.set(d, k);
+  let month = (state.cabanaMonth ||= todayISO().slice(0, 7));
+  const upcoming = bookings.filter((k) => k.end_date >= todayISO());
+  const canCancel = (k) => parent || k.user_id === state.me.id || k.created_by === state.me.id;
+
+  const calendar = () => {
+    const first = new Date(`${month}-01T12:00:00`);
+    const startPad = (first.getDay() + 6) % 7; // weeks start on Monday
+    const days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+    const cells = [];
+    for (let i = 0; i < startPad; i++) cells.push(html`<div class="cal-cell empty"></div>`);
+    for (let d = 1; d <= days; d++) {
+      const iso = `${month}-${String(d).padStart(2, '0')}`;
+      const k = byDay.get(iso);
+      const past = iso < todayISO();
+      cells.push(k
+        ? html`<div class="cal-cell booked ${personColour(k.user_id)} ${past ? 'past' : ''}" title="${k.user_name}${k.note ? ` · ${k.note}` : ''}"><span class="d">${d}</span><span class="who">${k.user_name}</span></div>`
+        : html`<button type="button" class="cal-cell free ${iso === todayISO() ? 'today' : ''}" data-day="${iso}" ${raw(past ? 'disabled' : '')} aria-label="${fmtDay(iso)}, free"><span class="d">${d}</span></button>`);
+    }
+    return html`<div class="cal-head"><button type="button" class="btn small" data-month="-1" aria-label="Previous month">‹</button>
+        <h3>${first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</h3>
+        <button type="button" class="btn small" data-month="1" aria-label="Next month">›</button></div>
+      <div class="cal">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => html`<div class="cal-dow">${d}</div>`)}${cells}</div>
+      <p class="hint">Tap a free day to start a booking.</p>`;
+  };
+
+  box.innerHTML = html`
+    <div class="grid grid-2">
+      <section class="card"><div id="cal-box">${calendar()}</div></section>
+      <section class="card"><h2>🏖️ Book the Cabana</h2>
+        <p class="small muted">First come, first served. Whole days, from the first day to the last day.</p>
+        <form id="cab-form" novalidate>
+          ${parent ? html`<div class="field"><label for="cab-who">Who for</label><select id="cab-who" name="user_id">
+            ${people.map((m) => html`<option value="${m.id}" ${raw(m.id === state.me.id ? 'selected' : '')}>${m.name}${m.id === state.me.id ? ' (me)' : ''}</option>`)}</select></div>` : ''}
+          <div class="inline-fields">
+            <div class="field"><label for="cab-from">First day</label><input id="cab-from" name="start_date" type="date" min="${todayISO()}" required></div>
+            <div class="field"><label for="cab-to">Last day</label><input id="cab-to" name="end_date" type="date" min="${todayISO()}" required></div>
+          </div>
+          <div class="field"><label for="cab-note">What for <span class="muted">(optional)</span></label><input id="cab-note" name="note" maxlength="300" placeholder="e.g. Sleepover with Mia"></div>
+          <p class="error-text" id="cab-err"></p>
+          <button class="btn primary">Book it</button>
+        </form></section>
+      <section class="card"><h2>Coming up</h2>
+        ${upcoming.length ? html`<ul class="list bookings">${upcoming.map((k) => html`<li class="booking">
+          <span class="emoji ${personColour(k.user_id)}" aria-hidden="true">🏖️</span>
+          <div class="main"><span class="title">${k.user_name}</span><span class="meta">${fmtDays(k.start_date, k.end_date)}${k.note ? ` · ${k.note}` : ''}</span></div>
+          <div class="side">${canCancel(k) ? html`<button class="btn small danger" data-cancel-cabana="${k.id}">Cancel</button>` : ''}</div></li>`)}</ul>`
+          : html`<p class="muted">Nobody has booked the Cabana yet.</p>`}</section>
+    </div>`.s;
+
+  const from = $('#cab-from');
+  const to = $('#cab-to');
+  from.addEventListener('change', () => { to.min = from.value; if (!to.value || to.value < from.value) to.value = from.value; });
+  const calBox = $('#cal-box');
+  calBox.addEventListener('click', (e) => {
+    const nav = e.target.closest('[data-month]');
+    if (nav) {
+      const d = new Date(`${month}-15T12:00:00`);
+      d.setMonth(d.getMonth() + Number(nav.dataset.month));
+      month = state.cabanaMonth = isoOf(d).slice(0, 7);
+      calBox.innerHTML = calendar().s;
+      return;
+    }
+    const day = e.target.closest('[data-day]');
+    if (day) {
+      if (!from.value || (to.value && from.value !== to.value) || day.dataset.day < from.value) { from.value = day.dataset.day; to.value = day.dataset.day; }
+      else to.value = day.dataset.day;
+      to.min = from.value;
+      $('#cab-note').focus({ preventScroll: true });
+      $('#cab-form').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  });
+  $('#cab-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.target));
+    await busy(e.submitter, async () => {
+      try {
+        if (!f.start_date) throw new Error('Choose the first day');
+        await POST('/api/cabana', { ...f, end_date: f.end_date || f.start_date, user_id: f.user_id ? Number(f.user_id) : undefined });
+        toast('The Cabana is booked 🏖️');
+        render();
+      } catch (err) { $('#cab-err').textContent = err.message; }
+    });
+  });
+  box.addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-cancel-cabana]');
+    if (btn && await confirmBox('Cancel this Cabana booking?', { ok: 'Cancel booking', danger: true })) {
+      await busy(btn, async () => { await POST(`/api/cabana/${btn.dataset.cancelCabana}/cancel`); toast('Booking cancelled'); render(); });
+    }
+  });
+}
+
 function timeZoneOptions(current) {
   let zones;
   try { zones = Intl.supportedValuesOf('timeZone'); } catch { zones = []; }
@@ -1249,8 +1481,9 @@ async function drawNotificationSettings() {
   const [cfg, sub] = await Promise.all([GET('/api/push/config'), pushSubscription().catch(() => null)]);
   const on = !!sub && push.supported && Notification.permission === 'granted';
   const kinds = parent
-    ? [['new_claims', 'New claims from the kids'], ['reminders', 'Reminders about balances outstanding']]
-    : [['decisions', 'When my claims are approved or declined'], ['payments', 'When I get paid'], ['reminders', "Reminders when I'm owed money"]];
+    ? [['new_claims', 'New claims from the kids'], ['reminders', 'Reminders about balances outstanding'], ['bookings', 'Lift requests and Cabana bookings']]
+    : [['decisions', 'When my claims are approved or declined'], ['payments', 'When I get paid'], ['reminders', "Reminders when I'm owed money"],
+      ['bookings', 'Answers to my lift requests and Cabana changes']];
   let deviceStatus;
   if (!push.supported) {
     deviceStatus = push.isIOS && !push.standalone
