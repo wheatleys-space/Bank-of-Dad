@@ -163,3 +163,6 @@ create policy bod_receipts_delete on storage.objects for delete to authenticated
 
 grant execute on function public.bod_my_email(), public.bod_my_role(), public.bod_is_parent(),
   public.bod_is_member(), public.bod_claim_first_parent(text) to authenticated;
+
+-- Let signed-in users reach these tables (the rules above still decide what each person sees).
+grant select, insert, update, delete on public.bod_members, public.bod_expenses, public.bod_cabana, public.bod_taxi to authenticated;

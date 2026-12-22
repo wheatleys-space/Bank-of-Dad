@@ -222,7 +222,8 @@
 
   // ---------- data ----------
   async function loadMembers() {
-    const { data } = await sb.from("bod_members").select("*").order("role", { ascending: false }).order("name");
+    const { data, error } = await sb.from("bod_members").select("*").order("role", { ascending: false }).order("name");
+    if (error) throw error;
     state.members = data || [];
   }
   async function loadAll() {
@@ -232,6 +233,7 @@
       sb.from("bod_cabana").select("*").gte("booked_on", from).order("booked_on"),
       sb.from("bod_taxi").select("*").order("ride_date", { ascending: false }).order("ride_time", { ascending: false }).limit(200),
     ]);
+    const bad = [e, c, t].find(r => r.error); if (bad) throw bad.error;
     state.data = { expenses: e.data || [], cabana: c.data || [], taxi: t.data || [] };
   }
   async function refresh() { await loadAll(); render(); }
