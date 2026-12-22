@@ -1521,6 +1521,15 @@ async function drawCabana(box) {
     return html`<span class="meta late no">${I('x', { size: 13 })} Late checkout at ${t} not approved${k.late_note ? ` · “${k.late_note}”` : ''}</span>`;
   };
 
+  // Each square is a day: the top-left half is its morning (until check-out), the bottom-right half its evening (from check-in).
+  // A night fills the evening it starts and the next morning. "Morning use" holds the evening without anyone in it.
+  const half = (k, part) => {
+    if (!k) return '';
+    const held = part === 'pm' && k.morning_only;
+    return html`<span class="half ${part} ${personColour(k.user_id)} ${held ? 'held' : 'on'}"></span>
+      <span class="half-av ${part}">${av(k.user_id, 17)}</span>`;
+  };
+  const halfText = (k, part) => (!k ? 'free' : part === 'pm' && k.morning_only ? `held for ${k.user_name}, nobody in` : k.user_name);
   const calendar = () => {
     const first = new Date(`${month}-01T12:00:00`);
     const startPad = (first.getDay() + 6) % 7; // weeks start on Monday
@@ -1529,17 +1538,25 @@ async function drawCabana(box) {
     for (let i = 0; i < startPad; i++) cells.push(html`<div class="cal-cell empty"></div>`);
     for (let d = 1; d <= days; d++) {
       const iso = `${month}-${String(d).padStart(2, '0')}`;
-      const k = byDay.get(iso);
+      const pm = byDay.get(iso);
+      const am = byDay.get(addDays(iso, -1));
       const past = iso < todayISO();
-      cells.push(k
-        ? html`<div class="cal-cell booked ${personColour(k.user_id)} ${past ? 'past' : ''}" title="${k.user_name}${k.note ? ` · ${k.note}` : ''}"><span class="d">${d}</span><span class="who">${k.user_name}</span></div>`
-        : html`<button type="button" class="cal-cell free ${iso === todayISO() ? 'today' : ''}" data-day="${iso}" ${raw(past ? 'disabled' : '')} aria-label="${fmtDay(iso)}, free"><span class="d">${d}</span></button>`);
+      const label = `${fmtDay(iso)}. Morning: ${halfText(am, 'am')}. Evening: ${halfText(pm, 'pm')}.`;
+      const inner = html`${half(am, 'am')}${half(pm, 'pm')}<span class="d">${d}</span>`;
+      cells.push(pm || past
+        ? html`<div class="cal-cell ${past ? 'past' : ''} ${iso === todayISO() ? 'today' : ''}" role="img" aria-label="${label}" title="${label}">${inner}</div>`
+        : html`<button type="button" class="cal-cell free ${iso === todayISO() ? 'today' : ''}" data-day="${iso}" aria-label="${label} Tap to book this night." title="${label}">${inner}</button>`);
     }
-    return html`<div class="cal-head"><button type="button" class="btn small" data-month="-1" aria-label="Previous month">‹</button>
+    return html`<div class="cal-head"><button type="button" class="btn small icon-only" data-month="-1" aria-label="Previous month">‹</button>
         <h3>${first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</h3>
-        <button type="button" class="btn small" data-month="1" aria-label="Next month">›</button></div>
+        <button type="button" class="btn small icon-only" data-month="1" aria-label="Next month">›</button></div>
       <div class="cal">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => html`<div class="cal-dow">${d}</div>`)}${cells}</div>
-      <p class="hint">Each square is a night (check in ${hourName(times.check_in)}, out ${hourName(times.check_out)} next morning). Tap a free night to start a booking.</p>`;
+      <div class="cal-key">
+        <span><span class="key-cell"><span class="half am who-1 on"></span></span>Morning, until ${hourName(times.check_out)}</span>
+        <span><span class="key-cell"><span class="half pm who-1 on"></span></span>Evening, from ${hourName(times.check_in)}</span>
+        <span><span class="key-cell"><span class="half pm who-1 held"></span></span>Held, nobody in (morning use)</span>
+      </div>
+      <p class="hint">A night fills the evening you book and the next morning. Tap a free evening to start a booking.</p>`;
   };
 
   box.innerHTML = html`
@@ -1555,6 +1572,8 @@ async function drawCabana(box) {
             <div class="field"><label for="cab-to">Check out <span class="muted">(${hourName(times.check_out)})</span></label><input id="cab-to" name="check_out_date" type="date" min="${addDays(todayISO(), 1)}" required></div>
           </div>
           <p class="hint" id="cab-nights"></p>
+          <div class="field"><label class="row"><input type="checkbox" id="cab-morning"> Morning use only</label>
+            <div class="hint">For using it early, like the trainer. The night before is held so nobody sleeps there, and the calendar shows the evening as held, not occupied.</div></div>
           <div class="field"><label class="row"><input type="checkbox" id="cab-late-on"> ${parent ? 'Late checkout' : 'Ask for a late checkout'}</label></div>
           <div class="field hidden" id="cab-late-field"><label for="cab-late">Leave by</label>${lateSelect('cab-late', lateChoices[Math.min(2, lateChoices.length - 1)])}
             ${parent ? '' : html`<div class="hint">A parent will say yes or no. Until then, check-out is ${hourName(times.check_out)}.</div>`}</div>
@@ -1568,8 +1587,8 @@ async function drawCabana(box) {
           const askable = mine && k.check_out_at.slice(0, 10) >= todayISO();
           return html`<li class="booking">
           <span class="lead">${av(k.user_id, 42)}</span>
-          <div class="main"><span class="title">${k.user_name} · ${k.nights} night${k.nights === 1 ? '' : 's'}</span>
-            <span class="meta">${stay(k)}</span>${k.note ? html`<span class="meta">${k.note}</span>` : ''}${lateLine(k)}</div>
+          <div class="main"><span class="title">${k.user_name} · ${k.morning_only ? html`${k.nights === 1 ? 'morning' : `${k.nights} mornings`} <span class="pill approved">${I('sun', { size: 13 })} Morning use</span>` : `${k.nights} night${k.nights === 1 ? '' : 's'}`}</span>
+            <span class="meta">${k.morning_only ? html`Using it ${k.nights === 1 ? 'the morning of' : 'mornings to'} ${fmtDay(k.check_out_at)}, until ${clockName(k.check_out_at.slice(11))} · the night before is held` : stay(k)}</span>${k.note ? html`<span class="meta">${k.note}</span>` : ''}${lateLine(k)}</div>
           <div class="side"></div>
           ${mine ? html`<div class="row actions">
             ${parent && k.late_status === 'pending' ? html`<button class="btn small primary" data-late-yes="${k.id}">${I('check', { size: 16 })} Allow late checkout</button><button class="btn small" data-late-no="${k.id}">${I('x', { size: 16 })} No</button>` : ''}
@@ -1625,7 +1644,7 @@ async function drawCabana(box) {
         if (!f.start_date) throw new Error('Choose the check-in day');
         if (!f.check_out_date) throw new Error('Choose the check-out day');
         const late = $('#cab-late-on').checked ? $('#cab-late').value : undefined;
-        await POST('/api/cabana', { ...f, late_checkout: late, user_id: f.user_id ? Number(f.user_id) : undefined });
+        await POST('/api/cabana', { ...f, late_checkout: late, morning_only: $('#cab-morning').checked, user_id: f.user_id ? Number(f.user_id) : undefined });
         toast(late && !parent ? 'Booked. Late checkout asked for' : 'The Cabana is booked');
         render();
       } catch (err) { $('#cab-err').textContent = err.message; }

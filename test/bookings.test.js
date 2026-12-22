@@ -139,3 +139,22 @@ test("Dad's Taxi and Cabana bookings", async (t) => {
   await settle();
   assert.equal(sent.length, 0);
 });
+
+test('Cabana morning use holds the night before but shows as not occupied', async (t) => {
+  const { app } = makeApp(t);
+  const dad = client(app);
+  await dad.setup({ familyName: 'W', name: 'Dave', username: 'dave', password: 'password123', currency: 'AUD' });
+  await dad.addMember({ role: 'parent', name: 'Mel', username: 'mel', password: 'password123' });
+  await dad.addMember({ role: 'child', name: 'Lana', username: 'lana', password: '1111' });
+  const mel = client(app); await mel.login('mel', 'password123');
+  const lana = client(app); await lana.login('lana', '1111');
+  const r = await mel.post('/api/cabana', { start_date: '2099-03-01', check_out_date: '2099-03-02', note: 'Trainer', morning_only: true });
+  assert.equal(r.status, 201);
+  assert.equal(r.body.morning_only, true);
+  // The night is held: nobody else can sleep there.
+  assert.equal((await lana.post('/api/cabana', { start_date: '2099-03-01', check_out_date: '2099-03-02' })).status, 409);
+  const list = (await lana.get('/api/cabana?from=2099-02-01')).body;
+  assert.equal(list[0].morning_only, true);
+  // An ordinary booking isn't morning use.
+  assert.equal((await lana.post('/api/cabana', { start_date: '2099-03-02', check_out_date: '2099-03-03' })).body.morning_only, false);
+});

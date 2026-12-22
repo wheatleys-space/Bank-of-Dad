@@ -175,7 +175,7 @@ test('avatars default by name, can be changed, and show in the people list and a
   assert.equal((await api.patch('/api/me', { avatar: 'dragon' })).status, 400);
   assert.equal((await api.patch('/api/me', { avatar: 'dark-long' })).body.me.avatar, 'dark-long');
   assert.equal((await api.get('/api/people')).body.find((p) => p.name === 'Mel').avatar, 'panda');
-  assert.equal((await api.patch(`/api/members/${mel.id}`, { avatar: 'dark-bun' })).status, 200);
+  assert.equal((await api.patch(`/api/members/${mel.id}`, { avatar: 'dark-shoulder' })).status, 200);
 
   // Activity: Izzy's claim shows for parents and for Izzy, not for Lana.
   await api.login('izzy', '2222');

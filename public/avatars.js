@@ -124,71 +124,80 @@ function person({ bg, shirt, hairBack = '', hairFront = '', brows, iris, extras 
     ${mouth || `<path d="M44.5 66q5.5 5 11 0" fill="none" stroke="#b24a5a" stroke-width="2.2" stroke-linecap="round"/>`}
     ${extras}`;
 }
-// Long hair falling past the shoulders, and the parted top that goes with it.
+// Long hair falling past the shoulders.
 const longBack = (c) => `<path d="M27 52c-2-20 8-31 23-31s25 11 23 31l4 30c1 8-7 12-13 8l-3-10H39l-3 10c-6 4-14 0-13-8z" fill="${c}"/>`;
-const partedTop = (c, shade) => `<path d="M28.5 55c-3-19 7-30 21.5-30s24.5 11 21.5 30c-2-8-5-13-9-16-5 4-14 6-24 5-4 3-8 6-10 11z" fill="${c}"/>
-  <path d="M49 26c-3 6-8 11-15 14" fill="none" stroke="${shade}" stroke-width="1.6" stroke-linecap="round" opacity=".7"/>`;
-const sideFringe = (c, shade) => `<path d="M28.5 54c-3-19 7-29 21.5-29s24.5 10 21.5 29c-1-6-3-10-6-13-9 1-20-1-28-7-3 5-7 12-9 20z" fill="${c}"/>
-  <path d="M37 34c6 5 15 7 27 6" fill="none" stroke="${shade}" stroke-width="1.5" stroke-linecap="round" opacity=".7"/>`;
+// Hair on top with a parting and the forehead showing (no fringe). part = x of the parting.
+const hairTop = (c, shade, part = 50) => `<path d="M28 58C25 33 36 21.5 50 21.5S75 33 72 58c-1-9-4-17-9-22-4-3-${(63 - part).toFixed(1)}-5-${(63 - part + 0.5).toFixed(1)}-5.2${part < 50 ? `-3 .3-6 1.5-9 3.6` : `-4.5.3-9 1.9-12.5 4.8`}C34 42 29.5 49 28 58z" fill="${c}"/>
+  <path d="M${part} 22.5c${part < 50 ? '-.6 2.6-.6 5.2-.2 8.2' : '0 2.8 0 5.6 0 8.5'}" fill="none" stroke="${shade}" stroke-width="1.5" stroke-linecap="round" opacity=".8"/>`;
 const BLONDE = ['#f3d27a', '#d9ad48'];
 const STRAWBERRY = ['#e7955a', '#c8703a'];
-const DARK = ['#3b2924', '#22160f'];
+const DARK = ['#3b2924', '#5a4038'];
 const BLUE = '#3d82d8';
 const BLUE_GREEN = '#3a9c9c';
+// Dave's cap with the Clubhouse logo: a roofline over a little flag on green hills.
+const CAP = `
+  <path d="M29.5 47c-1-4 0-7 1.5-8v9.5zM70.5 47c1-4 0-7-1.5-8v9.5z" fill="#8b6a50" opacity=".45"/>
+  <path d="M27.5 46.5C27 29 37 19.5 50 19.5S73 29 72.5 46.5z" fill="#1f5c45"/>
+  <path d="M50 19.8v26.5" stroke="#174a37" stroke-width="1.2" opacity=".6"/>
+  <circle cx="50" cy="20.4" r="1.8" fill="#174a37"/>
+  <path d="M25 46.5c8-4.2 42-4.2 50 0-3 5.2-44 5.2-50 0z" fill="#174a37"/>
+  <path d="M41.5 33.5 50 27.8l8.5 5.7" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M40.5 42c5-3.6 14-3.6 19 0z" fill="#6fae6a"/>
+  <path d="M52.5 39.6V34" stroke="#fff" stroke-width="1"/><path d="M52.5 34l3.8 1.2-3.8 1.3z" fill="#f2c94c"/>`;
+const SUNNIES = `
+  <path d="M34.5 51.5 29.5 50M65.5 51.5l5-1.5" stroke="#1d2233" stroke-width="1.8" stroke-linecap="round"/>
+  <rect x="34.5" y="48.5" width="13.5" height="9.5" rx="3.8" fill="#1d2233"/><rect x="52" y="48.5" width="13.5" height="9.5" rx="3.8" fill="#1d2233"/>
+  <path d="M48 51.2q2-1.6 4 0" fill="none" stroke="#1d2233" stroke-width="1.8"/>
+  <path d="M37.5 51.5l3-1.5M55 51.5l3-1.5" stroke="#fff" stroke-width="1.3" stroke-linecap="round" opacity=".45"/>`;
 
 Object.assign(ART, {
   'blonde-long': {
     name: 'Long blonde hair', group: 'people', bg: '#fdf0c9',
-    body: person({ bg: '#fdf0c9', shirt: '#ef7fb0', hairBack: longBack(BLONDE[0]), hairFront: partedTop(...BLONDE), brows: BLONDE[1], iris: BLUE }),
+    body: person({ shirt: '#ef7fb0', hairBack: longBack(BLONDE[0]), hairFront: hairTop(...BLONDE, 44), brows: BLONDE[1], iris: BLUE }),
   },
   'blonde-ponytail': {
     name: 'Blonde ponytail', group: 'people', bg: '#e2ecfd',
     body: person({
-      bg: '#e2ecfd', shirt: '#7b62d6', brows: BLONDE[1], iris: BLUE,
+      shirt: '#7b62d6', brows: BLONDE[1], iris: BLUE,
       hairBack: `<path d="M68 34c12 2 17 14 13 30-2 9-7 15-11 17 3-9 3-20 0-29z" fill="${BLONDE[0]}"/><path d="M69 33c4-1 7 1 8 4" stroke="#ef7fb0" stroke-width="4.5" stroke-linecap="round" fill="none"/>`,
-      hairFront: `<path d="M29 52c-3-18 7-28 21-28s24 10 21 28c-3-8-9-13-15-15-9 3-19 4-27 15z" fill="${BLONDE[0]}"/><path d="M33 39c8-4 15-5 23-2" fill="none" stroke="${BLONDE[1]}" stroke-width="1.5" stroke-linecap="round" opacity=".7"/>`,
+      hairFront: `<path d="M29 54C26.5 32 37 22 50 22s23.5 10 21 32c-1.5-8-4.5-15-9-19-7-4-17-4-24 0-4.5 4-7.5 11-9 19z" fill="${BLONDE[0]}"/>
+        <path d="M38 27c5-2.6 11-3 17-1.4" fill="none" stroke="${BLONDE[1]}" stroke-width="1.4" stroke-linecap="round" opacity=".7"/>`,
     }),
   },
   'strawberry-long': {
     name: 'Strawberry blonde', group: 'people', bg: '#e1f4ea',
-    body: person({ bg: '#e1f4ea', shirt: '#4f9de8', hairBack: longBack(STRAWBERRY[0]), hairFront: sideFringe(...STRAWBERRY), brows: STRAWBERRY[1], iris: BLUE }),
+    body: person({ shirt: '#4f9de8', hairBack: longBack(STRAWBERRY[0]), hairFront: hairTop(...STRAWBERRY, 50), brows: STRAWBERRY[1], iris: BLUE }),
   },
   'strawberry-braid': {
     name: 'Strawberry braid', group: 'people', bg: '#fde4ee',
     body: person({
-      bg: '#fde4ee', shirt: '#2fb39a', brows: STRAWBERRY[1], iris: BLUE,
+      shirt: '#2fb39a', brows: STRAWBERRY[1], iris: BLUE,
       hairBack: `<path d="M28 52c-2-18 8-28 22-28s24 10 22 28l-2 6H30z" fill="${STRAWBERRY[0]}"/>`,
-      hairFront: `${partedTop(...STRAWBERRY)}
+      hairFront: `${hairTop(...STRAWBERRY, 44)}
         ${[[68, 66], [70, 74], [69.5, 82], [71, 90]].map(([x, y]) => `<ellipse cx="${x}" cy="${y}" rx="5" ry="5.2" fill="${STRAWBERRY[0]}" stroke="${STRAWBERRY[1]}" stroke-width="1.2"/>`).join('')}
         <circle cx="71" cy="96" r="2.6" fill="#7b62d6"/>`,
     }),
   },
-  shaved: {
-    name: 'Shaved head', group: 'people', bg: '#dfe9fb',
-    body: person({
-      bg: '#dfe9fb', shirt: '#2f3a6b', brows: '#8b6a50', iris: BLUE,
-      hairFront: '<path d="M30 46c0-15 9-23 20-23s20 8 20 23c-4-6-11-10-20-10s-16 4-20 10z" fill="#8b6a50" opacity=".38"/>',
-    }),
+  'clubhouse-cap': {
+    name: 'Clubhouse cap', group: 'people', bg: '#e1f1e8',
+    body: person({ shirt: '#2f3a6b', brows: '#8b6a50', iris: BLUE, extras: CAP }),
   },
-  'shaved-stubble': {
-    name: 'Shaved head & stubble', group: 'people', bg: '#fff0de',
-    body: person({
-      bg: '#fff0de', shirt: '#3d8ad6', brows: '#7a5a42', iris: BLUE,
-      hairFront: '<path d="M30 46c0-15 9-23 20-23s20 8 20 23c-4-6-11-10-20-10s-16 4-20 10z" fill="#7a5a42" opacity=".42"/>',
-      extras: '<path d="M30.5 58c1 12 9 18.5 19.5 18.5S68.5 70 69.5 58c-3 5-7 7-10 6.5-3 2-6.5 2.2-9.5 2.2s-6.5-.2-9.5-2.2c-3 .5-7-1.5-10-6.5z" fill="#7a5a42" opacity=".35"/>',
-    }),
+  'cap-sunnies': {
+    name: 'Cap & sunnies', group: 'people', bg: '#fff0de',
+    body: person({ shirt: '#3d8ad6', brows: '#8b6a50', iris: BLUE, extras: CAP + SUNNIES }),
   },
   'dark-long': {
     name: 'Long dark hair', group: 'people', bg: '#ece5fd',
-    body: person({ bg: '#ece5fd', shirt: '#e0559a', hairBack: longBack(DARK[0]), hairFront: partedTop(DARK[0], '#5a4038'), brows: DARK[0], iris: BLUE_GREEN, freckles: true }),
+    body: person({ shirt: '#e0559a', hairBack: longBack(DARK[0]), hairFront: hairTop(...DARK, 44), brows: DARK[0], iris: BLUE_GREEN, freckles: true }),
   },
-  'dark-bun': {
-    name: 'Dark hair bun', group: 'people', bg: '#dcf3ef',
+  'dark-shoulder': {
+    name: 'Dark hair over shoulder', group: 'people', bg: '#dcf3ef',
     body: person({
-      bg: '#dcf3ef', shirt: '#6c4fd0', brows: DARK[0], iris: BLUE_GREEN, freckles: true,
-      hairBack: `<circle cx="50" cy="19" r="10.5" fill="${DARK[0]}"/><path d="M42 24q8 3 16 0" stroke="#5a4038" stroke-width="1.6" fill="none" stroke-linecap="round"/>`,
-      hairFront: `<path d="M29 52c-3-18 7-27 21-27s24 9 21 27c-2-7-6-12-11-14-6 2-15 2-21 0-5 3-8 8-10 14z" fill="${DARK[0]}"/><path d="M50 26v9" stroke="#5a4038" stroke-width="1.5" stroke-linecap="round" opacity=".8"/>`,
-      extras: '<circle cx="29" cy="60.5" r="1.6" fill="#f5c542"/><circle cx="71" cy="60.5" r="1.6" fill="#f5c542"/>',
+      shirt: '#6c4fd0', brows: DARK[0], iris: BLUE_GREEN, freckles: true,
+      hairBack: `<path d="M27 52c-2-20 8-31 23-31s25 11 23 31l1 16c-3 3-7 3-9 0l-1-8H39l-1 8c-3 3-7 3-9 0z" fill="${DARK[0]}"/>`,
+      hairFront: hairTop(...DARK, 56),
+      extras: `<path d="M27.5 55c-3.5 4-5.5 10-5.5 18 0 9 2 17 5 23 5 3 11 2 14-2-4-7-6-15-6-23 0-5 0-9-1-12-2.5 0-5-1.5-6.5-4z" fill="${DARK[0]}"/>
+        <path d="M27 68c0 8 1.5 16 5 23" fill="none" stroke="${DARK[1]}" stroke-width="1.4" stroke-linecap="round" opacity=".8"/>`,
     }),
   },
 });

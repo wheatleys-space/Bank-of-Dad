@@ -43,7 +43,7 @@ npm test
 
 Everyone starts on **Home**: a greeting with the family's animal avatars, tiles for what needs attention (claims to approve, the shopping list, what's owed, booking requests), recent activity and quick actions. The menu sits at the bottom of the screen: **Home**, **Expenses**, **Taxi**, **Cabana**, **Shop**, and **Family** for parents. Inside Expenses, a row of buttons at the top switches between its pages (To review, Pay up, All claims, Payments, Stats for parents; My claims, New claim, Payments, My spending for kids). Badges show what's waiting for you.
 
-**Avatars.** Everyone starts as an animal: Mel a giraffe, Dave an elephant, Lana a koala and Izzy a rabbit; anyone else gets a fox, panda, lion or bear. There are also eight people to choose from (long or tied-up blonde hair, strawberry blonde long or braided, shaved head with or without stubble, long dark hair or a bun with freckles). Change your own on your account page (tap your avatar, top right), or anyone's on the Family page by tapping their avatar.
+**Avatars.** Everyone starts as an animal: Mel a giraffe, Dave an elephant, Lana a koala and Izzy a rabbit; anyone else gets a fox, panda, lion or bear. There are also eight people to choose from: long blonde hair or a blonde ponytail, strawberry blonde long or braided, a Clubhouse cap with or without sunnies, and long dark hair loose or over one shoulder. Change your own on your account page (tap your avatar, top right), or anyone's on the Family page by tapping their avatar.
 
 ## Dad's Taxi and the Cabana
 
@@ -54,6 +54,7 @@ Everyone starts on **Home**: a greeting with the family's animal avatars, tiles 
 **In your phone's calendar.** The Taxi and Cabana pages have an **Add to iPhone Calendar** button. It subscribes your phone's Calendar app to a private feed of the lifts and Cabana stays, which updates by itself (iPhone checks about every hour). Kids get their own lifts plus everyone's Cabana stays; parents get everything. Waiting lift requests show as tentative. The same link works in Google Calendar (Other calendars → From URL). Each person's link is private, and can be replaced from the same place if it's shared by mistake.
 
 Booking notifications can be switched off on the account page like the others.
+- **Mornings and evenings.** On the Cabana calendar each day square is split corner to corner: the top-left half is the morning (until check-out) and the bottom-right half the evening (from check-in), so a booked night fills the evening you book and the next morning. Tick **Morning use only** (for example, the trainer) to hold the night before so nobody sleeps there; that evening shows striped, booked but not occupied.
 
 ## Mum's Shopping List
 

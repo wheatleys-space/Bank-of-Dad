@@ -193,7 +193,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
   // Everyone gets an animal. Until one is chosen, a few names have their own, and everyone else
   // gets one picked from their id so it stays the same.
   const AVATARS = ['giraffe', 'elephant', 'koala', 'rabbit', 'fox', 'panda', 'lion', 'bear',
-    'blonde-long', 'blonde-ponytail', 'strawberry-long', 'strawberry-braid', 'shaved', 'shaved-stubble', 'dark-long', 'dark-bun'];
+    'blonde-long', 'blonde-ponytail', 'strawberry-long', 'strawberry-braid', 'clubhouse-cap', 'cap-sunnies', 'dark-long', 'dark-shoulder'];
   const NAMED = { mel: 'giraffe', mum: 'giraffe', mom: 'giraffe', dave: 'elephant', david: 'elephant', dad: 'elephant', lana: 'koala', izzy: 'rabbit', isabel: 'rabbit', isabella: 'rabbit' };
   const SPARE = ['fox', 'panda', 'lion', 'bear'];
   function avatarOf(u) {
@@ -915,7 +915,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
       check_in_at: `${k.start_date}T${hh(t.check_in)}`,
       check_out_at: `${out}T${k.late_status === 'approved' && k.late_checkout ? k.late_checkout : hh(t.check_out)}`,
       late_checkout: k.late_checkout, late_status: k.late_status, late_note: k.late_note, late_decided_by_name: k.late_decided_by_name,
-      note: k.note, status: k.status, cancelled_by_name: k.cancelled_by_name,
+      note: k.note, status: k.status, cancelled_by_name: k.cancelled_by_name, morning_only: !!k.morning_only,
     };
   };
   const stayText = (k, fam) => {
@@ -974,12 +974,14 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     if ((Date.parse(end) - Date.parse(start)) / 864e5 >= 60) throw bad('A booking can be at most 60 nights');
     const note = str(b.note, 'Note', { max: 300, required: false });
     const late = b.late_checkout ? lateTime(b.late_checkout, me) : null;
+    // Morning use (e.g. the trainer): the night before is held so nobody sleeps there, but it's only used in the morning.
+    const morning = b.morning_only ? 1 : 0;
     const lateStatus = late ? (me.role === 'parent' ? 'approved' : 'pending') : null;
     // First come, first served: the insert only happens if no active booking overlaps.
-    const r = await run(`INSERT INTO cabana_bookings (family_id, user_id, created_by, start_date, end_date, note, late_checkout, late_status, late_decided_by)
-      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM cabana_bookings
+    const r = await run(`INSERT INTO cabana_bookings (family_id, user_id, created_by, start_date, end_date, note, late_checkout, late_status, late_decided_by, morning_only)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM cabana_bookings
         WHERE family_id = ? AND status = 'active' AND start_date <= ? AND end_date >= ?)`,
-    me.family_id, who.id, me.id, start, end, note, late, lateStatus, lateStatus === 'approved' ? me.id : null, me.family_id, end, start);
+    me.family_id, who.id, me.id, start, end, note, late, lateStatus, lateStatus === 'approved' ? me.id : null, morning, me.family_id, end, start);
     if (r.meta.changes !== 1) {
       const clash = await one(`${cabanaSelect} WHERE k.family_id = ? AND k.status = 'active' AND k.start_date <= ? AND k.end_date >= ? ORDER BY k.start_date LIMIT 1`,
         me.family_id, end, start);
@@ -991,7 +993,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     // Parents hear about every booking; whoever it's for hears if someone else booked it for them.
     const toNotify = others.filter((id) => parents.includes(id) || id === who.id);
     cabanaNotify(c, toNotify, k, {
-      title: `${who.id === me.id ? me.name : `${me.name} booked ${who.name}`} ${who.id === me.id ? 'booked' : 'into'} the Cabana`,
+      title: `${who.id === me.id ? me.name : `${me.name} booked ${who.name}`} ${who.id === me.id ? 'booked' : 'into'} the Cabana${morning ? ' for the morning' : ''}`,
       body: `${stayText(k, me)}${lateStatus === 'pending' ? ` · asking for a late checkout at ${clock(late)}` : ''}${note ? ` · ${note}` : ''}`,
     });
     return c.json(shapeCabana(k, me), 201);
@@ -1147,7 +1149,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
       const s = shapeCabana(k, user);
       event({
         uid: `cabana-${k.id}`, start: zonedToUtc(s.check_in_at, tz), end: zonedToUtc(s.check_out_at, tz),
-        summary: `Cabana: ${k.user_name}${k.user_id === user.id ? ' (you)' : ''}`,
+        summary: `Cabana: ${k.user_name}${k.user_id === user.id ? ' (you)' : ''}${k.morning_only ? ' (morning use)' : ''}`,
         description: [k.note, k.late_status === 'approved' ? `Late checkout at ${clock(k.late_checkout)}` : k.late_status === 'pending' ? `Late checkout at ${clock(k.late_checkout)} asked for` : ''].filter(Boolean).join('\n'),
       });
     }

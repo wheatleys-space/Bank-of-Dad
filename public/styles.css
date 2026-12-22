@@ -465,16 +465,28 @@ details.table-view summary { cursor: pointer; color: var(--ink-2); font-size: .8
 .cal-head h3 { margin: 0; font-size: 1.05rem; }
 .cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
 .cal-dow { text-align: center; font-size: .72rem; font-weight: 750; color: var(--ink-2); padding-bottom: .2rem; }
-.cal-cell { min-height: 3.1rem; border-radius: 12px; padding: .3rem; font: inherit; text-align: left; display: flex; flex-direction: column; gap: .1rem; min-width: 0; }
+.cal-cell { position: relative; overflow: hidden; aspect-ratio: 1 / 1.05; width: 100%; border-radius: 12px; padding: 0; font: inherit; color: var(--ink);
+  background: var(--surface-2); border: 1.5px solid transparent; display: block; min-width: 0; }
 .cal-cell.empty { visibility: hidden; }
-.cal-cell .d { font-size: .8rem; font-weight: 750; }
-.cal-cell.free { background: var(--surface-2); border: 1.5px solid transparent; color: var(--ink); cursor: pointer; }
-.cal-cell.free:hover:not(:disabled) { border-color: var(--brand); }
-.cal-cell.free:disabled { opacity: .4; cursor: default; }
-.cal-cell.today { border-color: var(--gold) !important; }
-.cal-cell.booked { background: color-mix(in srgb, var(--who) 22%, var(--surface)); color: var(--ink); border: 1.5px solid color-mix(in srgb, var(--who) 55%, transparent); }
-.cal-cell.booked.past { opacity: .5; }
-.cal-cell .who { font-size: .68rem; font-weight: 750; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cal-cell .d { position: absolute; top: 3px; right: 5px; z-index: 2; font-size: .74rem; font-weight: 800; }
+.cal-cell.free { cursor: pointer; }
+.cal-cell.free:hover { border-color: var(--brand); }
+.cal-cell.past { opacity: .4; }
+.cal-cell.today { border-color: var(--gold); }
+/* Morning = top-left triangle, evening = bottom-right triangle. */
+.half { position: absolute; inset: 0; }
+.half.am { clip-path: polygon(0 0, 100% 0, 0 100%); }
+.half.pm { clip-path: polygon(100% 0, 100% 100%, 0 100%); }
+.half.on { background: color-mix(in srgb, var(--who) 55%, var(--surface)); }
+.half.held { background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--who) 50%, var(--surface)) 0 3px, var(--surface) 3px 7px); }
+.half-av { position: absolute; z-index: 1; line-height: 0; }
+.half-av .avatar { box-shadow: 0 0 0 1.5px var(--surface); }
+.half-av.am { top: 4px; left: 4px; }
+.half-av.pm { bottom: 4px; right: 4px; }
+.cal-key { display: flex; flex-wrap: wrap; gap: .4rem 1rem; margin-top: .7rem; font-size: .8rem; color: var(--ink-2); }
+.cal-key > span { display: inline-flex; align-items: center; gap: .4rem; }
+.key-cell { position: relative; width: 1.25rem; height: 1.25rem; border-radius: 5px; background: var(--surface-2); overflow: hidden; flex: none; border: 1px solid var(--line); }
+@media (max-width: 400px) { .half-av .avatar { width: 14px; height: 14px; } .cal-cell .d { font-size: .68rem; } }
 .cal-sub { margin-top: 1rem; }
 
 /* ---------- shopping list ---------- */

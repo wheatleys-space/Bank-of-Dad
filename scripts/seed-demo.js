@@ -100,6 +100,7 @@ if (!remote) {
   // Mum's Shopping List: Mel runs it.
   await call('dad', 'POST', '/api/members', { role: 'parent', name: 'Mel', username: 'mel', password: await newCredential('password123') });
   await login('mel', 'password123');
+  for (const n of [7, 10]) await call('mel', 'POST', '/api/cabana', { start_date: day(n), end_date: day(n), note: 'Trainer', morning_only: true });
   const shop = async (who, item, extra = {}) => call(who, 'POST', '/api/shopping', { item, ...extra });
   await shop('mel', 'Milk', { quantity: '2L' });
   await shop('mel', 'Bread');

@@ -1,7 +1,7 @@
 // Database schema. The same SQL runs on Cloudflare D1 and, for local use and tests, on Node's built-in SQLite.
 // Each statement is applied with CREATE ... IF NOT EXISTS, so this is safe to run on every cold start.
 
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS families (
@@ -140,6 +140,7 @@ CREATE TABLE IF NOT EXISTS cabana_bookings (
   created_by   INTEGER NOT NULL REFERENCES users(id),
   start_date   TEXT NOT NULL,
   end_date     TEXT NOT NULL,
+  morning_only    INTEGER NOT NULL DEFAULT 0,
   note         TEXT,
   status       TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','cancelled')),
   cancelled_by INTEGER REFERENCES users(id),
@@ -202,6 +203,7 @@ const ADDED_COLUMNS = [
   'ALTER TABLE shopping_items ADD COLUMN delivered_on TEXT',
   'ALTER TABLE users ADD COLUMN avatar TEXT',
   'ALTER TABLE families ADD COLUMN shop_delivery_time TEXT',
+  'ALTER TABLE cabana_bookings ADD COLUMN morning_only INTEGER NOT NULL DEFAULT 0',
 ];
 
 export const STATEMENTS = SCHEMA.split(';').map((s) => s.trim()).filter(Boolean);
