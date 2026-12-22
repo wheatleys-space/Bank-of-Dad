@@ -1,7 +1,7 @@
 // Web Push notifications: new claims (to parents), decisions and payments (to kids),
 // and scheduled "balances outstanding" reminders (to everyone with something outstanding).
 
-export const PREF_KEYS = ['new_claims', 'decisions', 'payments', 'reminders', 'bookings'];
+export const PREF_KEYS = ['new_claims', 'decisions', 'payments', 'reminders', 'bookings', 'shopping'];
 export const DECISION_DELAY_MS = 4000;
 
 /** "$12.50" in the family's currency; a foreign "$" currency shows its code instead ("USD 12.50"). */

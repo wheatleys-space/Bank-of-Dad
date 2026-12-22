@@ -370,3 +370,27 @@ label.check { display: flex; align-items: center; gap: .6rem; font-weight: 500; 
 .cal-cell.booked { background: var(--who); color: #fff; border: 1px solid transparent; }
 .cal-cell.booked.past { opacity: .55; }
 .cal-cell .who { font-size: .68rem; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- shopping list ---------- */
+.shop-add { display: flex; flex-wrap: wrap; gap: .5rem .75rem; align-items: flex-end; }
+.shop-add .field { margin-bottom: 0; }
+.shop-add .grow { flex: 2 1 12rem; }
+.shop-add .qty-field { flex: 1 1 8rem; }
+.shop-add .btn { flex: none; }
+.shop-list .shop-item { display: grid; grid-template-columns: 2rem minmax(0, 1fr) auto; gap: .2rem .6rem; align-items: center; padding: .6rem 0; border-bottom: 1px solid var(--line); }
+.shop-list .shop-item:last-child { border-bottom: 0; }
+.shop-item .title { display: block; font-weight: 650; overflow-wrap: anywhere; }
+.shop-item .qty { color: var(--ink-2); font-weight: 600; }
+.shop-item .meta { display: block; color: var(--ink-2); font-size: .82rem; }
+.shop-item .tick, .shop-item .tick-space { display: grid; place-items: center; font-size: 1.1rem; }
+.shop-item .tick input { width: 1.35rem; height: 1.35rem; accent-color: var(--brand-2); }
+.shop-item .actions { gap: .3rem; justify-content: flex-end; flex-wrap: nowrap; }
+.shop-item.bought .title { text-decoration: line-through; color: var(--ink-2); }
+.shop-item.declined .title { color: var(--ink-2); }
+@media (max-width: 520px) {
+  .shop-item .actions { grid-column: 2 / -1; justify-content: flex-start; flex-wrap: wrap; }
+  .shop-item.included .actions, .shop-item.bought .actions { grid-column: auto; }
+}
+.shop-declined summary { cursor: pointer; list-style: none; }
+.shop-declined summary h2 { display: inline; }
+.shop-declined[open] summary { margin-bottom: .5rem; }

@@ -96,7 +96,21 @@ if (!remote) {
   await call('ben', 'POST', '/api/cabana', { start_date: day(9), end_date: day(9), note: 'Gaming day' });
   await call('cleo', 'POST', '/api/cabana', { start_date: day(13), end_date: day(16), note: 'Cousins visiting' });
 
+  // Mum's Shopping List: Mel runs it.
+  await call('dad', 'POST', '/api/members', { role: 'parent', name: 'Mel', username: 'mel', password: await newCredential('password123') });
+  await login('mel', 'password123');
+  const shop = async (who, item, extra = {}) => call(who, 'POST', '/api/shopping', { item, ...extra });
+  await shop('mel', 'Milk', { quantity: '2L' });
+  await shop('mel', 'Bread');
+  const cereal = await shop('amy', 'Coco Pops', { note: 'The big box' });
+  await shop('ben', 'Muesli bars', { quantity: '2 boxes', note: 'For school lunches' });
+  await shop('dad', 'Coffee beans');
+  const lollies = await shop('cleo', 'Lollies');
+  await shop('cleo', 'Shampoo', { note: 'The green one' });
+  await call('mel', 'POST', `/api/shopping/${cereal.id}/decision`, { decision: 'include' });
+  await call('mel', 'POST', `/api/shopping/${lollies.id}/decision`, { decision: 'decline', note: 'Maybe on the weekend' });
+
   local?.db.close();
   console.log(`Demo data written to ${remote || dataDir}`);
-  console.log('Log in as dad / password123, or amy / 1111, ben / 2222, cleo / 3333');
+  console.log('Log in as dad or mel / password123, or amy / 1111, ben / 2222, cleo / 3333');
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -1,7 +1,7 @@
 // Database schema. The same SQL runs on Cloudflare D1 and, for local use and tests, on Node's built-in SQLite.
 // Each statement is applied with CREATE ... IF NOT EXISTS, so this is safe to run on every cold start.
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS families (
@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS families (
   reminder_hour      INTEGER NOT NULL DEFAULT 18,
   reminder_weekday   INTEGER NOT NULL DEFAULT 0,
   last_reminder_on   TEXT,
+  shopping_approver_id INTEGER,
   created_at         TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS users (
@@ -87,7 +88,8 @@ CREATE TABLE IF NOT EXISTS notify_prefs (
   decisions  INTEGER NOT NULL DEFAULT 1,
   payments   INTEGER NOT NULL DEFAULT 1,
   reminders  INTEGER NOT NULL DEFAULT 1,
-  bookings   INTEGER NOT NULL DEFAULT 1
+  bookings   INTEGER NOT NULL DEFAULT 1,
+  shopping   INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS notify_queue (
   id         INTEGER PRIMARY KEY,
@@ -135,6 +137,21 @@ CREATE TABLE IF NOT EXISTS cabana_bookings (
   cancelled_at TEXT,
   created_at   TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE TABLE IF NOT EXISTS shopping_items (
+  id            INTEGER PRIMARY KEY,
+  family_id     INTEGER NOT NULL REFERENCES families(id),
+  added_by      INTEGER NOT NULL REFERENCES users(id),
+  item          TEXT NOT NULL,
+  quantity      TEXT,
+  note          TEXT,
+  status        TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','included','declined','bought')),
+  decided_by    INTEGER REFERENCES users(id),
+  decision_note TEXT,
+  decided_at    TEXT,
+  bought_by     INTEGER REFERENCES users(id),
+  bought_at     TEXT,
+  created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+);
 CREATE TABLE IF NOT EXISTS app_settings (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -146,12 +163,15 @@ CREATE INDEX IF NOT EXISTS idx_payments_child ON payments(child_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_notify_queue_child ON notify_queue(child_id);
 CREATE INDEX IF NOT EXISTS idx_taxi_family_pickup ON taxi_bookings(family_id, pickup_at);
-CREATE INDEX IF NOT EXISTS idx_cabana_family_dates ON cabana_bookings(family_id, start_date, end_date)
+CREATE INDEX IF NOT EXISTS idx_cabana_family_dates ON cabana_bookings(family_id, start_date, end_date);
+CREATE INDEX IF NOT EXISTS idx_shopping_family_status ON shopping_items(family_id, status)
 `;
 
 /** Columns added after the first release, for databases created before them. */
 const ADDED_COLUMNS = [
   'ALTER TABLE notify_prefs ADD COLUMN bookings INTEGER NOT NULL DEFAULT 1',
+  'ALTER TABLE notify_prefs ADD COLUMN shopping INTEGER NOT NULL DEFAULT 1',
+  'ALTER TABLE families ADD COLUMN shopping_approver_id INTEGER',
 ];
 
 export const STATEMENTS = SCHEMA.split(';').map((s) => s.trim()).filter(Boolean);

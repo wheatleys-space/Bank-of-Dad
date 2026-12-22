@@ -140,7 +140,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     c.set('token', token);
     c.set('user', token ? await one(`
       SELECT u.id, u.family_id, u.role, u.name, u.username, u.last_currency,
-             f.name AS family_name, f.currency, f.time_zone
+             f.name AS family_name, f.currency, f.time_zone, f.shopping_approver_id
       FROM sessions s JOIN users u ON u.id = s.user_id JOIN families f ON f.id = u.family_id
       WHERE s.token = ? AND s.expires_at > ? AND u.active = 1`, token, new Date(now()).toISOString()) : null);
     await next();
@@ -171,17 +171,31 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     return token;
   }
   const sessionUser = (token) => one(`
-    SELECT u.id, u.family_id, u.role, u.name, u.username, u.last_currency, f.name AS family_name, f.currency, f.time_zone
+    SELECT u.id, u.family_id, u.role, u.name, u.username, u.last_currency, f.name AS family_name, f.currency, f.time_zone, f.shopping_approver_id
     FROM sessions s JOIN users u ON u.id = s.user_id JOIN families f ON f.id = u.family_id WHERE s.token = ?`, token);
 
-  function publicMe(u) {
+  async function publicMe(u) {
+    const shopper = await shoppingApprover(u);
     return {
+      shopping: { approver_id: shopper?.id ?? null, approver_name: shopper?.name ?? null, can_decide: canDecideShopping(u, shopper) },
       id: u.id, role: u.role, name: u.name, username: u.username,
       family: { name: u.family_name, currency: u.currency, time_zone: u.time_zone },
       // New claims default to the currency this person used last.
       last_currency: CURRENCIES.includes(u.last_currency) ? u.last_currency : u.currency,
     };
   }
+
+  // ---------- shopping list: who decides ----------
+  // The family can name the parent who runs Mum's Shopping List. If nobody is chosen, a parent
+  // called Mel or Mum is assumed; failing that, any parent can decide.
+  async function shoppingApprover(u) {
+    const parents = await all("SELECT id, name FROM users WHERE family_id = ? AND role = 'parent' AND active = 1 ORDER BY id", u.family_id);
+    const chosen = parents.find((p) => p.id === u.shopping_approver_id);
+    if (chosen) return chosen;
+    const guess = parents.filter((p) => /^(mel|mum|mom|mummy|mommy)\b/i.test(p.name.trim()));
+    return guess.length === 1 ? guess[0] : null;
+  }
+  const canDecideShopping = (u, approver) => (approver ? approver.id === u.id : u.role === 'parent');
 
   // ---------- helpers ----------
   async function getChild(familyId, childId) {
@@ -286,7 +300,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     ]);
     if (fam.meta.changes !== 1 || parent.meta.changes !== 1) throw new HttpError(409, 'Bank of Dad is already set up');
     const token = await startSession(c, parent.meta.last_row_id);
-    return c.json({ me: publicMe(await sessionUser(token)) }, 201);
+    return c.json({ me: await publicMe(await sessionUser(token)) }, 201);
   });
 
   // Step 1 of logging in: the browser fetches the salt, stretches the password with it, then sends the key.
@@ -316,7 +330,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     }
     await run('DELETE FROM login_attempts WHERE key = ?', key);
     const token = await startSession(c, u.id);
-    return c.json({ me: publicMe(await sessionUser(token)) });
+    return c.json({ me: await publicMe(await sessionUser(token)) });
   });
 
   app.post('/api/logout', async (c) => {
@@ -326,8 +340,8 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     return c.json({ ok: true });
   });
 
-  app.get('/api/me', requireUser, (c) => c.json({
-    me: publicMe(c.get('user')), categories: CATEGORIES, paymentMethods: PAYMENT_METHODS, currencies: CURRENCIES,
+  app.get('/api/me', requireUser, async (c) => c.json({
+    me: await publicMe(c.get('user')), categories: CATEGORIES, paymentMethods: PAYMENT_METHODS, currencies: CURRENCIES,
   }));
 
   app.post('/api/me/password', requireUser, async (c) => {
@@ -352,6 +366,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     const f = await one('SELECT reminder_frequency, reminder_hour, reminder_weekday FROM families WHERE id = ?', me.family_id);
     return c.json({
       name: me.family_name, currency: me.currency, time_zone: me.time_zone,
+      shopping_approver_id: me.shopping_approver_id ?? null,
       members: members.map((m) => ({ ...m, active: !!m.active })),
       reminders: { frequency: f.reminder_frequency, hour: f.reminder_hour, weekday: f.reminder_weekday },
       has_claims: !!(await one('SELECT 1 AS x FROM expenses WHERE family_id = ? LIMIT 1', me.family_id)),
@@ -376,11 +391,18 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     if (!Number.isInteger(hour) || hour < 0 || hour > 23) throw bad('Reminder hour must be 0–23');
     const weekday = rem.weekday !== undefined ? Number(rem.weekday) : cur.reminder_weekday;
     if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6) throw bad('Reminder day must be 0–6');
+    let approverId = me.shopping_approver_id ?? null;
+    if (b.shopping_approver_id !== undefined) {
+      approverId = b.shopping_approver_id === null || b.shopping_approver_id === '' ? null : intId(b.shopping_approver_id);
+      if (approverId && !await one("SELECT 1 AS x FROM users WHERE id = ? AND family_id = ? AND role = 'parent' AND active = 1", approverId, me.family_id)) {
+        throw bad('The shopping list must be run by a parent');
+      }
+    }
     const scheduleChanged = frequency !== cur.reminder_frequency || hour !== cur.reminder_hour
       || weekday !== cur.reminder_weekday || tz !== me.time_zone;
-    await run(`UPDATE families SET name = ?, currency = ?, time_zone = ?, reminder_frequency = ?, reminder_hour = ?, reminder_weekday = ?
-      ${scheduleChanged ? ', last_reminder_on = NULL' : ''} WHERE id = ?`, name, currency, tz, frequency, hour, weekday, me.family_id);
-    return c.json({ name, currency, time_zone: tz, reminders: { frequency, hour, weekday } });
+    await run(`UPDATE families SET name = ?, currency = ?, time_zone = ?, reminder_frequency = ?, reminder_hour = ?, reminder_weekday = ?,
+      shopping_approver_id = ? ${scheduleChanged ? ', last_reminder_on = NULL' : ''} WHERE id = ?`, name, currency, tz, frequency, hour, weekday, approverId, me.family_id);
+    return c.json({ name, currency, time_zone: tz, shopping_approver_id: approverId, reminders: { frequency, hour, weekday } });
   });
 
   app.post('/api/members', requireParent, async (c) => {
@@ -691,10 +713,10 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     const cur = await notifier.prefs(me.id);
     const b = await body(c);
     const next = Object.fromEntries(PREF_KEYS.map((k) => [k, b[k] !== undefined ? (b[k] ? 1 : 0) : (cur[k] ? 1 : 0)]));
-    await run(`INSERT INTO notify_prefs (user_id, new_claims, decisions, payments, reminders, bookings) VALUES (?, ?, ?, ?, ?, ?)
+    await run(`INSERT INTO notify_prefs (user_id, new_claims, decisions, payments, reminders, bookings, shopping) VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(user_id) DO UPDATE SET new_claims = excluded.new_claims, decisions = excluded.decisions,
-      payments = excluded.payments, reminders = excluded.reminders, bookings = excluded.bookings`,
-    me.id, next.new_claims, next.decisions, next.payments, next.reminders, next.bookings);
+      payments = excluded.payments, reminders = excluded.reminders, bookings = excluded.bookings, shopping = excluded.shopping`,
+    me.id, next.new_claims, next.decisions, next.payments, next.reminders, next.bookings, next.shopping);
     return c.json(await notifier.prefs(me.id));
   });
 
@@ -865,6 +887,99 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
       notify(c, await notifier.parentsOf(me.family_id), { title: `🏖️ ${me.name} cancelled their Cabana booking`, body: dayRange(k.start_date, k.end_date), url: '/#/bookings/cabana', tag: `cabana-${k.id}` });
     }
     return c.json(shapeCabana(await one(`${cabanaSelect} WHERE k.id = ?`, k.id)));
+  });
+
+  // ---------- Mum's Shopping List ----------
+  const shopSelect = `SELECT s.*, a.name AS added_by_name, d.name AS decided_by_name, b.name AS bought_by_name
+    FROM shopping_items s JOIN users a ON a.id = s.added_by LEFT JOIN users d ON d.id = s.decided_by LEFT JOIN users b ON b.id = s.bought_by`;
+  const shapeShop = (s) => ({
+    id: s.id, item: s.item, quantity: s.quantity, note: s.note, status: s.status,
+    added_by: s.added_by, added_by_name: s.added_by_name, decided_by_name: s.decided_by_name, decision_note: s.decision_note,
+    bought_by_name: s.bought_by_name, created_at: s.created_at, decided_at: s.decided_at, bought_at: s.bought_at,
+  });
+  async function loadShop(me, id) {
+    const s = await one(`${shopSelect} WHERE s.id = ? AND s.family_id = ?`, intId(id), me.family_id);
+    if (!s) throw new HttpError(404, 'Item not found');
+    return s;
+  }
+  const itemText = (s) => `${s.item}${s.quantity ? ` (${s.quantity})` : ''}`;
+  const shopNotify = (c, ids, payload) => later(c, () => notifier.sendToUsers(ids, { url: '/#/shopping', ...payload }, 'shopping'));
+
+  app.get('/api/shopping', requireUser, async (c) => {
+    const me = c.get('user');
+    // One shared list. Declined and bought items stay visible for two weeks.
+    const rows = await all(`${shopSelect} WHERE s.family_id = ? AND (s.status IN ('pending','included')
+        OR COALESCE(s.bought_at, s.decided_at) >= datetime('now', '-14 days'))
+      ORDER BY CASE s.status WHEN 'pending' THEN 0 WHEN 'included' THEN 1 WHEN 'bought' THEN 2 ELSE 3 END, s.created_at DESC LIMIT 300`, me.family_id);
+    return c.json(rows.map(shapeShop));
+  });
+
+  app.post('/api/shopping', requireUser, async (c) => {
+    const me = c.get('user');
+    const b = await body(c);
+    const item = str(b.item, 'Item', { max: 80 });
+    const quantity = str(b.quantity, 'How many', { max: 30, required: false });
+    const note = str(b.note, 'Note', { max: 200, required: false });
+    const approver = await shoppingApprover(me);
+    const decider = canDecideShopping(me, approver);
+    const dup = await one(`SELECT id, status FROM shopping_items WHERE family_id = ? AND status IN ('pending','included') AND item = ? COLLATE NOCASE`, me.family_id, item);
+    if (dup) throw new HttpError(409, dup.status === 'pending' ? `${item} is already on the list, waiting to be confirmed` : `${item} is already on the list`);
+    const r = await run(`INSERT INTO shopping_items (family_id, added_by, item, quantity, note, status, decided_by, decided_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ${decider ? "datetime('now')" : 'NULL'})`,
+    me.family_id, me.id, item, quantity, note, decider ? 'included' : 'pending', decider ? me.id : null);
+    const s = await loadShop(me, r.meta.last_row_id);
+    if (!decider) {
+      const to = approver ? [approver.id] : await notifier.parentsOf(me.family_id);
+      shopNotify(c, to.filter((id) => id !== me.id), { title: `🛒 ${me.name} added to the shopping list`, body: `${itemText(s)}${note ? ` · ${note}` : ''}`, tag: 'shopping-new' });
+    }
+    return c.json(shapeShop(s), 201);
+  });
+
+  app.post('/api/shopping/:id/decision', requireUser, async (c) => {
+    const me = c.get('user');
+    const approver = await shoppingApprover(me);
+    if (!canDecideShopping(me, approver)) throw new HttpError(403, `Only ${approver?.name || 'a parent'} can confirm shopping list items`);
+    const s = await loadShop(me, c.req.param('id'));
+    const b = await body(c);
+    if (!['include', 'decline'].includes(b.decision)) throw bad('Decision must be include or decline');
+    if (!['pending', 'included', 'declined'].includes(s.status)) throw bad('This item has already been bought');
+    const note = str(b.note, 'Note', { max: 200, required: false });
+    const status = b.decision === 'include' ? 'included' : 'declined';
+    await run(`UPDATE shopping_items SET status = ?, decided_by = ?, decision_note = ?, decided_at = datetime('now') WHERE id = ?`, status, me.id, note, s.id);
+    if (s.added_by !== me.id && s.status !== status) {
+      shopNotify(c, [s.added_by], {
+        title: status === 'included' ? `🛒 ${me.name} added ${s.item} to the shop` : `🛒 Not this time: ${s.item}`,
+        body: note || (status === 'included' ? 'It’s on the shopping list.' : `${me.name} won’t be getting this one.`), tag: `shopping-${s.id}`,
+      });
+    }
+    return c.json(shapeShop(await loadShop(me, s.id)));
+  });
+
+  app.post('/api/shopping/:id/bought', requireParent, async (c) => {
+    const me = c.get('user');
+    const s = await loadShop(me, c.req.param('id'));
+    const b = await body(c);
+    const bought = b.bought !== false;
+    if (bought && s.status !== 'included') throw bad('Only items on the list can be ticked off');
+    if (!bought && s.status !== 'bought') throw bad('This item is not ticked off');
+    await run(`UPDATE shopping_items SET status = ?, bought_by = ?, bought_at = ${bought ? "datetime('now')" : 'NULL'} WHERE id = ?`,
+      bought ? 'bought' : 'included', bought ? me.id : null, s.id);
+    return c.json(shapeShop(await loadShop(me, s.id)));
+  });
+
+  app.delete('/api/shopping/:id', requireUser, async (c) => {
+    const me = c.get('user');
+    const s = await loadShop(me, c.req.param('id'));
+    const mineAndWaiting = s.added_by === me.id && s.status === 'pending';
+    if (me.role !== 'parent' && !mineAndWaiting) throw new HttpError(403, 'You can only remove your own items while they are waiting');
+    await run('DELETE FROM shopping_items WHERE id = ?', s.id);
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/shopping/clear-bought', requireParent, async (c) => {
+    const me = c.get('user');
+    const r = await run("DELETE FROM shopping_items WHERE family_id = ? AND status = 'bought'", me.family_id);
+    return c.json({ removed: r.meta.changes });
   });
 
   // ---------- analytics ----------

@@ -48,6 +48,16 @@ The **Book** button holds two shared booking pages.
 
 Booking notifications can be switched off on the ⚙️ account page like the others.
 
+## Mum's Shopping List
+
+The **🛒 Shop** button opens one shared shopping list for the whole family.
+
+- Anyone (kids and parents) can add an item, with an optional quantity and note. Items already on the list can't be added twice.
+- **Mel decides** what goes on. Items from everyone else wait under "Waiting for Mel", and Mel gets a notification. Mel taps **Add to list** or **Not this time** (with an optional message), and whoever added the item is told. Mel can change her mind about a declined item. Items Mel adds herself go straight on.
+- Parents tick items off while shopping, then **Clear ticked items**. Declined and ticked items drop off the list after two weeks.
+- Kids can remove their own items while they're still waiting; parents can remove anything on the list.
+- **Who decides** is set on the Family page ("Shopping list run by"). Left on Automatic, it's the parent called Mel (or Mum); if there's no such parent, any parent can decide.
+
 ## Configuration
 
 On Cloudflare, these are set under **Settings → Variables and Secrets**. With Node, they're environment variables.

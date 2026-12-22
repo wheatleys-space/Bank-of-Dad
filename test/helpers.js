@@ -31,6 +31,7 @@ export function client(app) {
     post: (u, b) => call('POST', u, b ?? {}),
     patch: (u, b) => call('PATCH', u, b),
     del: (u) => call('DELETE', u),
+    del: (u) => call('DELETE', u),
     async login(username, password) {
       const { body: s } = await c.post('/api/login/salt', { username });
       return c.post('/api/login', { username, key: await deriveKey(password, s.salt, s.iterations) });

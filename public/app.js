@@ -287,6 +287,7 @@ const ROUTES = [
   { re: /^\/insights$/, view: viewInsights },
   { re: /^\/family$/, view: viewFamily, role: 'parent' },
   { re: /^\/bookings(?:\/(taxi|cabana))?$/, view: viewBookings },
+  { re: /^\/shopping$/, view: viewShopping },
   { re: /^\/account$/, view: viewAccount },
 ];
 
@@ -336,6 +337,9 @@ async function refreshMeta() {
     state.pendingCount = bal.reduce((s, b) => s + b.pending_count, 0);
     state.pendingLifts = (await GET('/api/taxi?scope=pending').catch(() => [])).length;
   }
+  // Whoever runs the shopping list sees how many items are waiting for them.
+  state.pendingShopping = state.me?.shopping?.can_decide
+    ? (await GET('/api/shopping').catch(() => [])).filter((i) => i.status === 'pending').length : 0;
 }
 
 async function renderChrome(path) {
@@ -344,11 +348,11 @@ async function renderChrome(path) {
   await refreshMeta().catch(() => {});
   const me = state.me;
   const tabs = me.role === 'parent'
-    ? [['/review', '📥', 'To review', state.pendingCount, 'Review'], ['/pay', '💸', 'Pay up'], ['/claims', '🧾', 'All claims', 0, 'Claims'],
+    ? [['/review', '📥', 'To review', state.pendingCount, 'Review'], ['/pay', '💸', 'Pay up', 0, 'Pay'], ['/claims', '🧾', 'All claims', 0, 'Claims'],
       ['/payments', '📒', 'Payments', 0, 'Paid'], ['/insights', '📊', 'Insights', 0, 'Stats'], ['/bookings', '📅', 'Bookings', state.pendingLifts, 'Book'],
-      ['/family', '👨‍👩‍👧', 'Family']]
+      ['/shopping', '🛒', 'Shopping', state.pendingShopping, 'Shop'], ['/family', '👨‍👩‍👧', 'Family']]
     : [['/home', '🧾', 'My claims', 0, 'Claims'], ['/new', '➕', 'New claim', 0, 'New'], ['/bookings', '📅', 'Bookings', 0, 'Book'],
-      ['/payments', '📒', 'Payments', 0, 'Paid'], ['/insights', '📊', 'My spending', 0, 'Spending']];
+      ['/shopping', '🛒', 'Shopping', state.pendingShopping, 'Shop'], ['/payments', '📒', 'Payments', 0, 'Paid'], ['/insights', '📊', 'My spending', 0, 'Spending']];
   chrome.innerHTML = html`
     <header class="topbar"><div class="topbar-inner">
       <a class="logo" href="#/">${raw(LOGO)}<span>Bank of Dad<small>${me.family.name}</small></span></a>
@@ -1116,6 +1120,10 @@ async function viewFamily() {
           <div class="field"><label for="fam-cur">Home currency</label><select id="fam-cur" name="currency" ${raw(fam.has_claims ? 'disabled' : '')}>${state.currencies.map((c) => currencyOption(c, fam.currency))}</select>
             <div class="hint">${fam.has_claims ? 'Locked now there are claims, because all balances are kept in it. Kids can still claim in any currency; it’s converted automatically.'
               : 'Balances and payments are kept in this. Claims can be made in any currency.'}</div></div>
+          <div class="field"><label for="fam-shop">🛒 Shopping list run by</label><select id="fam-shop" name="shopping_approver_id">
+            <option value="">${state.me.shopping.approver_name && !fam.shopping_approver_id ? `Automatic (${state.me.shopping.approver_name})` : 'Any parent'}</option>
+            ${parents.filter((m) => m.active).map((m) => html`<option value="${m.id}" ${raw(m.id === fam.shopping_approver_id ? 'selected' : '')}>${m.name}</option>`)}</select>
+            <div class="hint">Decides what goes on Mum's Shopping List. Their own items go straight on.</div></div>
           <div class="field"><label for="fam-tz">Time zone</label><select id="fam-tz" name="time_zone">${timeZoneOptions(fam.time_zone)}</select>
             <div class="hint">Used for reminder times and for what counts as “today”.</div></div>
           <button class="btn primary">Save</button></form></section>
@@ -1165,7 +1173,7 @@ async function viewFamily() {
     e.preventDefault();
     await busy(e.submitter, async () => {
       const r = await PATCH('/api/family', Object.fromEntries(new FormData(e.target)));
-      state.me.family = { name: r.name, currency: r.currency, time_zone: r.time_zone };
+      state.me = (await GET('/api/me')).me;
       toast('Saved');
       render();
     });
@@ -1400,6 +1408,96 @@ async function drawCabana(box) {
   });
 }
 
+// ---------------------------------------------------------------------------
+// Mum's Shopping List
+// ---------------------------------------------------------------------------
+async function viewShopping() {
+  const main = $('#main');
+  const [items, meNow] = await Promise.all([GET('/api/shopping'), GET('/api/me')]);
+  state.me = meNow.me;
+  const { approver_name: boss, can_decide: decider } = state.me.shopping;
+  const parent = state.me.role === 'parent';
+  const who = boss || 'a parent';
+  const groups = { pending: [], included: [], bought: [], declined: [] };
+  for (const i of items) groups[i.status].push(i);
+  const qty = (i) => (i.quantity ? html` <span class="qty">× ${i.quantity}</span>` : '');
+  const by = (i) => (i.added_by === state.me.id ? 'you' : i.added_by_name);
+  const row = (i) => {
+    // Waiting items are answered with "Not this time", so the bin is only for the person who added them.
+    const canRemove = i.status === 'pending' ? i.added_by === state.me.id && !decider : parent;
+    const tick = parent && (i.status === 'included' || i.status === 'bought');
+    return html`<li class="shop-item ${i.status}">
+      ${tick ? html`<label class="tick"><input type="checkbox" data-bought="${i.id}" ${raw(i.status === 'bought' ? 'checked' : '')} aria-label="Got ${i.item}"></label>`
+        : html`<span class="tick-space" aria-hidden="true">${{ pending: '⏳', included: '🛒', bought: '✔', declined: '✖' }[i.status]}</span>`}
+      <div class="main"><span class="title">${i.item}${qty(i)}</span>
+        <span class="meta">Added by ${by(i)}${i.note ? ` · ${i.note}` : ''}${i.status === 'bought' && i.bought_by_name ? ` · got by ${i.bought_by_name}` : ''}</span>
+        ${i.decision_note ? html`<span class="meta">💬 ${i.decided_by_name}: “${i.decision_note}”</span>` : ''}</div>
+      <div class="row actions">
+        ${decider && i.status === 'pending' ? html`<button class="btn small primary" data-include="${i.id}">✔ Add to list</button><button class="btn small" data-decline="${i.id}">✖ Not this time</button>` : ''}
+        ${decider && i.status === 'declined' ? html`<button class="btn small" data-include="${i.id}">Add after all</button>` : ''}
+        ${canRemove ? html`<button class="btn small danger" data-remove="${i.id}" aria-label="Remove ${i.item}">🗑</button>` : ''}
+      </div></li>`;
+  };
+  const section = (title, list, extra = '') => (list.length ? html`<section class="card"><div class="row between"><h2>${title}</h2>${raw(extra)}</div><ul class="list shop-list">${list.map(row)}</ul></section>` : '');
+  main.innerHTML = html`
+    <div class="page-head"><h1>🛒 Mum's Shopping List</h1></div>
+    <section class="card">
+      <form id="shop-form" class="shop-add" novalidate>
+        <div class="field grow"><label for="sh-item">What do you need?</label><input id="sh-item" name="item" maxlength="80" placeholder="e.g. Cereal" required autocomplete="off"></div>
+        <div class="field qty-field"><label for="sh-qty">How many <span class="muted">(optional)</span></label><input id="sh-qty" name="quantity" maxlength="30" placeholder="e.g. 2 boxes" autocomplete="off"></div>
+        <div class="field grow"><label for="sh-note">Note <span class="muted">(optional)</span></label><input id="sh-note" name="note" maxlength="200" placeholder="e.g. The honey one" autocomplete="off"></div>
+        <button class="btn primary">Add</button>
+      </form>
+      <p class="error-text" id="sh-err"></p>
+      <p class="hint">${decider ? 'Things you add go straight on the list. You decide what goes on from everyone else.' : `${who} decides whether each item makes it onto the list.`}</p>
+    </section>
+    ${section(decider ? `⏳ Waiting for you (${groups.pending.length})` : `⏳ Waiting for ${who}`, groups.pending)}
+    ${groups.included.length ? section(`🛒 On the list (${groups.included.length})`, groups.included) : html`<section class="card empty"><div class="big">🛒</div><p>Nothing on the list yet.</p></section>`}
+    ${section('✔ Got it', groups.bought, parent ? html`<button class="btn small" data-clear>Clear ticked items</button>`.s : '')}
+    ${groups.declined.length ? html`<details class="card shop-declined"><summary><h2>✖ Not this time (${groups.declined.length})</h2></summary><ul class="list shop-list">${groups.declined.map(row)}</ul></details>` : ''}`.s;
+
+  $('#shop-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.target));
+    await busy(e.submitter, async () => {
+      try {
+        if (!f.item.trim()) throw new Error('Type what you need');
+        const r = await POST('/api/shopping', f);
+        toast(r.status === 'included' ? `${r.item} added to the list` : `${r.item} sent to ${who} 🛒`);
+        await render();
+        $('#sh-item')?.focus();
+      } catch (err) { $('#sh-err').textContent = err.message; }
+    });
+  });
+  main.addEventListener('change', async (e) => {
+    const box = e.target.closest('[data-bought]');
+    if (box) await busy(box, async () => { await POST(`/api/shopping/${box.dataset.bought}/bought`, { bought: box.checked }); render(); });
+  });
+  main.addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-include], [data-decline], [data-remove], [data-clear]');
+    if (!btn) return;
+    if (btn.dataset.include) await busy(btn, async () => { await POST(`/api/shopping/${btn.dataset.include}/decision`, { decision: 'include' }); render(); });
+    if (btn.dataset.decline) {
+      const it = items.find((i) => i.id === Number(btn.dataset.decline));
+      const m = modal(html`${modalHead(`Not this time: ${it.item}?`)}
+        <form id="dec-form"><div class="field"><label for="dec-note">Message to ${it.added_by === state.me.id ? 'yourself' : it.added_by_name} <span class="muted">(optional)</span></label>
+          <input id="dec-note" maxlength="200" placeholder="e.g. We still have some"></div>
+          <div class="row"><button class="btn danger solid">Not this time</button><button type="button" class="btn" data-close>Back</button></div></form>`.s);
+      $('#dec-form', m.root).addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        await busy(ev.submitter, async () => {
+          await POST(`/api/shopping/${it.id}/decision`, { decision: 'decline', note: $('#dec-note', m.root).value });
+          m.close(); render();
+        });
+      });
+    }
+    if (btn.dataset.remove && await confirmBox('Remove this from the shopping list?', { ok: 'Remove', danger: true })) {
+      await busy(btn, async () => { await api('DELETE', `/api/shopping/${btn.dataset.remove}`); render(); });
+    }
+    if (btn.dataset.clear) await busy(btn, async () => { const r = await POST('/api/shopping/clear-bought'); toast(`Cleared ${r.removed} item${r.removed === 1 ? '' : 's'}`); render(); });
+  });
+}
+
 function timeZoneOptions(current) {
   let zones;
   try { zones = Intl.supportedValuesOf('timeZone'); } catch { zones = []; }
@@ -1481,9 +1579,9 @@ async function drawNotificationSettings() {
   const [cfg, sub] = await Promise.all([GET('/api/push/config'), pushSubscription().catch(() => null)]);
   const on = !!sub && push.supported && Notification.permission === 'granted';
   const kinds = parent
-    ? [['new_claims', 'New claims from the kids'], ['reminders', 'Reminders about balances outstanding'], ['bookings', 'Lift requests and Cabana bookings']]
+    ? [['new_claims', 'New claims from the kids'], ['reminders', 'Reminders about balances outstanding'], ['bookings', 'Lift requests and Cabana bookings'], ['shopping', 'Shopping list items to confirm, and answers about mine']]
     : [['decisions', 'When my claims are approved or declined'], ['payments', 'When I get paid'], ['reminders', "Reminders when I'm owed money"],
-      ['bookings', 'Answers to my lift requests and Cabana changes']];
+      ['bookings', 'Answers to my lift requests and Cabana changes'], ['shopping', 'Whether my shopping list items are added']];
   let deviceStatus;
   if (!push.supported) {
     deviceStatus = push.isIOS && !push.standalone
