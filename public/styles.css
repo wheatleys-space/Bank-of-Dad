@@ -587,3 +587,12 @@ body:has(#chrome:empty) { padding-bottom: 0; }
 .avatar-group { font-size: .85rem; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-2); margin: .9rem 0 .45rem; }
 .avatar-choices > .avatar-group:first-child { margin-top: .2rem; }
 .avatar-pick span { text-align: center; line-height: 1.2; }
+/* Nights being booked: the chosen evenings and mornings get a bold outline half. */
+.cal-cell.pick-pm::after, .cal-cell.pick-am::before { content: ""; position: absolute; inset: 0; z-index: 1; background: color-mix(in srgb, var(--brand) 38%, transparent); }
+.cal-cell.pick-pm::after { clip-path: polygon(100% 0, 100% 100%, 0 100%); }
+.cal-cell.pick-am::before { clip-path: polygon(0 0, 100% 0, 0 100%); }
+.cal-cell.pick-pm, .cal-cell.pick-am { border-color: var(--brand); }
+.cal-picked { margin: .6rem 0 0; padding: .5rem .75rem; border-radius: 12px; background: var(--brand-soft); color: var(--ink); font-weight: 650; font-size: .88rem; }
+/* iPhone zooms the page in when a box with text under 16px is tapped, which makes everything shift. */
+input, select, textarea { font-size: max(16px, 1rem) !important; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }

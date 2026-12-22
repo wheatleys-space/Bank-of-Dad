@@ -1544,8 +1544,8 @@ async function drawCabana(box) {
       const label = `${fmtDay(iso)}. Morning: ${halfText(am, 'am')}. Evening: ${halfText(pm, 'pm')}.`;
       const inner = html`${half(am, 'am')}${half(pm, 'pm')}<span class="d">${d}</span>`;
       cells.push(pm || past
-        ? html`<div class="cal-cell ${past ? 'past' : ''} ${iso === todayISO() ? 'today' : ''}" role="img" aria-label="${label}" title="${label}">${inner}</div>`
-        : html`<button type="button" class="cal-cell free ${iso === todayISO() ? 'today' : ''}" data-day="${iso}" aria-label="${label} Tap to book this night." title="${label}">${inner}</button>`);
+        ? html`<div class="cal-cell ${past ? 'past' : ''} ${iso === todayISO() ? 'today' : ''}" data-iso="${iso}" role="img" aria-label="${label}" title="${label}">${inner}</div>`
+        : html`<button type="button" class="cal-cell free ${iso === todayISO() ? 'today' : ''}" data-day="${iso}" data-iso="${iso}" aria-label="${label} Tap to book this night." title="${label}">${inner}</button>`);
     }
     return html`<div class="cal-head"><button type="button" class="btn small icon-only" data-month="-1" aria-label="Previous month">‹</button>
         <h3>${first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</h3>
@@ -1556,6 +1556,7 @@ async function drawCabana(box) {
         <span><span class="key-cell"><span class="half pm who-1 on"></span></span>Evening, from ${hourName(times.check_in)}</span>
         <span><span class="key-cell"><span class="half pm who-1 held"></span></span>Held, nobody in (morning use)</span>
       </div>
+      <p class="cal-picked hidden" id="cal-picked" role="status"></p>
       <p class="hint">A night fills the evening you book and the next morning. Tap a free evening to start a booking.</p>`;
   };
 
@@ -1604,7 +1605,18 @@ async function drawCabana(box) {
   const to = $('#cab-to');
   const showNights = () => {
     const n = from.value && to.value ? Math.round((Date.parse(to.value) - Date.parse(from.value)) / 864e5) : 0;
-    $('#cab-nights').textContent = n > 0 ? `${n} night${n === 1 ? '' : 's'}: ${fmtDay(from.value)}, ${hourName(times.check_in)} → ${fmtDay(to.value)}, ${hourName(times.check_out)}` : '';
+    const text = n > 0 ? `${n} night${n === 1 ? '' : 's'}: ${fmtDay(from.value)}, ${hourName(times.check_in)} → ${fmtDay(to.value)}, ${hourName(times.check_out)}` : '';
+    $('#cab-nights').textContent = text;
+    // Light up the chosen evenings and mornings on the calendar.
+    $$('#cal-box [data-day], #cal-box .cal-cell').forEach((c) => c.classList.remove('pick-pm', 'pick-am'));
+    if (n > 0) {
+      for (let d = from.value; d < to.value; d = addDays(d, 1)) {
+        $(`#cal-box [data-iso="${d}"]`)?.classList.add('pick-pm');
+        $(`#cal-box [data-iso="${addDays(d, 1)}"]`)?.classList.add('pick-am');
+      }
+    }
+    const sel = $('#cal-picked');
+    if (sel) { sel.textContent = text ? `Selected ${text}. Fill in the form below to book.` : ''; sel.classList.toggle('hidden', !text); }
   };
   from.addEventListener('change', () => {
     to.min = addDays(from.value, 1);
@@ -1621,6 +1633,7 @@ async function drawCabana(box) {
       d.setMonth(d.getMonth() + Number(nav.dataset.month));
       month = state.cabanaMonth = isoOf(d).slice(0, 7);
       calBox.innerHTML = calendar().s;
+      showNights();
       return;
     }
     const day = e.target.closest('[data-day]');
@@ -1631,9 +1644,8 @@ async function drawCabana(box) {
       if (from.value && oneNight && night > from.value) to.value = addDays(night, 1);
       else { from.value = night; to.value = addDays(night, 1); }
       to.min = addDays(from.value, 1);
+      // Stay put: no scrolling and no keyboard popping up. The chosen nights light up instead.
       showNights();
-      $('#cab-note').focus({ preventScroll: true });
-      $('#cab-form').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
   });
   $('#cab-form').addEventListener('submit', async (e) => {
