@@ -1,0 +1,922 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Europe 2027</title>
+<meta name="theme-color" content="#0d4a6b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Europe 2027">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: warm, practical family trip companion
+   IDEA: a Mediterranean ferry ticket and route chart
+   PICTURE: the month drawn as one route line across the sea
+   COLOUR and TYPE: deep sea blue, Amalfi lemon, coral accent; Plus Jakarta Sans
+   LAYOUT: sea band with route chart, sticky tab row, one column of cards */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b1720);--ink:light-dark(#13212b,#e8eef2);--soft:light-dark(#5a6b76,#9fb2bf);--card:light-dark(#f3f6f7,#13242f);--line:light-dark(#dfe6ea,#24394a);--sea:#0d4a6b;--sea2:#0a3a55;--lemon:#f4c542;--coral:light-dark(#d4532f,#ff8a66);--hi:light-dark(#0d4a6b,#f4c542)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Plus Jakarta Sans",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{line-height:1.1;text-wrap:balance;margin:0 0 .4em}h2{font-size:clamp(24px,4vw,32px)}h3{font-size:18px}
+.band{padding:clamp(24px,4vw,56px) max(5vw,16px)}.wrap{max-width:1100px;margin:0 auto}
+.muted{color:var(--soft);font-size:14px}.nw{white-space:nowrap}
+button,input,select{font:inherit;font-size:16px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.hero{background:var(--sea);color:#fff}
+.hero .grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:28px;align-items:center}
+.hero h1{font-size:clamp(32px,5vw,50px);font-weight:800}
+.hero p{color:#cfe3ee;margin:.4em 0}
+.facts{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.facts span{background:var(--sea2);border-radius:999px;padding:6px 12px;font-size:14px;white-space:nowrap}
+.fig{position:relative;min-height:300px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+@media(max-width:760px){.hero .grid{grid-template-columns:minmax(0,1fr)}.fig{min-height:240px}}
+</style>
+<header class="hero band">
+ <div class="wrap grid">
+  <div>
+   <h1>Europe 2027: one month, one family</h1>
+   <p>Naples and the Amalfi Coast, Rome, Pisa and the Riviera, Majorca with the grandparents and cousins, an Alpine detour, then Greek island water days and a Doha stopover home.</p>
+   <div class="facts" id="facts"></div>
+  </div>
+  <div class="fig" role="img" aria-label="Route map from Naples through Italy, Nice, Majorca, Zell am See, Athens, Naxos and Doha"><svg id="map"></svg></div>
+ </div>
+</header>
+
+<style>
+nav.tabs{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+.sumbar{background:var(--sea);color:#fff;font-size:13px;line-height:1.3}
+.sumbar .in2{max-width:1100px;margin:0 auto;padding:6px max(5vw,16px);display:flex;flex-wrap:wrap;gap:2px 14px;align-items:baseline}
+.sumbar b{font-size:16px;font-weight:800}.sumbar .dim{color:#cfe3ee}.sumbar .nw{white-space:nowrap}
+.sumbar .dl{font-weight:800;border-radius:999px;padding:0 7px;opacity:0;transition:opacity .3s}.sumbar .dl.show{opacity:1}
+.sumbar .dl.up{background:#ff8a66;color:#2b0d00}.sumbar .dl.dn{background:#7ee0b0;color:#06301c}
+nav.tabs .in{display:flex;gap:4px;overflow-x:auto;max-width:1100px;margin:0 auto;padding:6px max(5vw,16px)}
+nav.tabs a{flex:none;padding:10px 14px;border-radius:999px;color:var(--ink);text-decoration:none;font-weight:600;font-size:15px;min-height:44px;display:flex;align-items:center}
+nav.tabs a[aria-current=true]{background:var(--sea);color:#fff}
+a:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid var(--lemon);outline-offset:2px}
+.view{display:none}.view.on{display:block}
+</style>
+<nav class="tabs"><div class="sumbar" aria-live="polite"><div class="in2"><a href="../index.html" id="sbBack" class="nw" style="color:#fff;font-weight:700;text-decoration:none">‹ Bank of Dad</a><span class="nw"><b id="sbTot">$0</b> <span class="dim">for four</span> <span class="dl" id="sbDl"></span></span><span class="nw dim" id="sbPP"></span><span class="nw" id="sbDates"></span><span class="nw dim" id="sbLen"></span><span class="nw" id="sbSave" style="margin-left:auto;font-weight:600"></span></div></div><div class="in">
+ <a href="#overview">Overview</a><a href="#itinerary">Itinerary</a><a href="#budget">Budget</a><a href="#flights">Flights &amp; points</a><a href="#passes">Passes</a><a href="#checklist">Checklist</a>
+</div></nav>
+
+<style>
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:14px}
+.card{background:var(--card);border-radius:14px;padding:18px}.card p{margin:.3em 0}
+.alert{background:var(--lemon);color:#2b2200;border-radius:14px;padding:16px 18px;margin-bottom:18px}.alert b{display:block;font-size:17px;margin-bottom:2px}
+table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
+th{font-size:14px;color:var(--soft);font-weight:600}td.r,th.r{text-align:right;white-space:nowrap}
+tr.skip td{opacity:.45}
+.step{display:inline-flex;align-items:center;gap:2px;border:1px solid var(--line);border-radius:999px;background:var(--bg)}
+.step button{width:44px;height:40px;border:0;background:none;color:var(--hi);font-size:22px;font-weight:700;cursor:pointer;border-radius:999px}
+.step button:disabled{opacity:.3;cursor:default}
+.step output{min-width:2.2em;text-align:center;font-weight:800}
+.startrow{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin:0 0 14px}
+.startrow input{padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);min-height:44px}
+.dates{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:12px;margin:0 0 10px}
+.dbox{background:var(--card);border-radius:14px;padding:14px 16px;border:2px solid transparent}
+.dbox.fixed{border-color:var(--sea)}:root[data-theme=dark] .dbox.fixed{border-color:var(--lemon)}
+.dbox label{display:block;font-weight:700;margin-bottom:6px}
+.dbox input{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);min-height:44px}
+.dbox .wday{font-weight:800;font-size:18px;margin-top:8px;color:var(--hi)}
+.dbox .st{font-size:13px;color:var(--soft);margin-top:6px}.dbox.fixed .st{color:var(--hi);font-weight:600}
+.lv{display:flex;flex-wrap:wrap;gap:0 20px}
+.dbox .len{font-size:clamp(28px,5vw,36px);font-weight:800;line-height:1.1}
+.btn{border:0;background:var(--coral);color:#fff;border-radius:10px;padding:10px 16px;min-height:44px;cursor:pointer;font-weight:600}
+.btn.ghost{background:none;color:var(--coral);border:1px solid var(--coral)}
+@media(max-width:600px){table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7.5em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7em;margin-inline-start:-7.5em;color:var(--soft);font-size:13px;line-height:2}.stack td:empty{display:none}}
+</style>
+<main>
+<section class="view band" id="v-overview"><div class="wrap">
+ <div class="alert"><b>Book the long-haul reward seats now</b>Qantas and Velocity release reward seats about 11 months out, so September 2027 is already bookable. Four seats on one flight go fast. See Flights &amp; points.</div>
+ <h2>Your route</h2>
+ <p class="muted">Change the nights at any stop and every date, the itinerary and the budget recalculate. Set a stop to 0 to skip it.</p>
+ <div class="dates">
+  <div class="dbox" id="boxS"><label for="start">Leave Sydney</label><input type="date" id="start"><div class="wday" id="wdS"></div><div class="st" id="stS"></div></div>
+  <div class="dbox" id="boxE"><label for="end">Arrive home</label><input type="date" id="end"><div class="wday" id="wdE"></div><div class="st" id="stE"></div></div>
+  <div class="dbox"><label>Trip length</label><div class="len" id="tlen"></div><div class="st" id="tlenS"></div></div>
+  <div class="dbox"><label>Annual leave each</label><div class="len" id="leave"></div><div class="st" id="leaveS"></div></div>
+  <div class="dbox"><label>School days missed</label><div class="len" id="school"></div><div class="st" id="schoolS"></div></div>
+ </div>
+ <div class="lv">
+  <label class="inc"><input type="checkbox" id="lvDep" checked> Take the departure day off</label>
+  <label class="inc"><input type="checkbox" id="lvArr" checked> Take the arrival day off</label>
+  <label class="inc"><input type="checkbox" id="lvRec"> Add a recovery day after we land</label>
+ </div>
+ <p class="muted" id="phList"></p>
+ <h3 style="margin-top:18px">Flight plan</h3>
+ <div class="fpsel" role="group" aria-label="Flight plan"></div>
+ <p class="muted">Set whichever date matters most and it stays fixed. The other date is worked out from the trip length, and moves as you add or remove nights.</p>
+ <div class="startrow"><button class="btn ghost" id="resetN" type="button">Reset nights and dates</button></div>
+ <table class="stack"><thead><tr><th>From</th><th>To</th><th>Base</th><th>Nights</th><th>Getting there</th></tr></thead><tbody id="routeRows"></tbody></table>
+ <details class="card" id="importBox" style="margin-top:24px;display:none"><summary style="cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:center">Bring across changes from the Claude version</summary>
+  <p class="muted">In the Claude version of the planner, tap <b>Copy settings for the web app</b> at the bottom, then paste here. This replaces the shared trip’s settings.</p>
+  <textarea id="importTxt" rows="4" style="width:100%;font:14px monospace;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)" placeholder="Paste here"></textarea>
+  <p><button class="btn" type="button" id="importBtn">Import and reload</button> <span class="muted" id="importMsg"></span></p>
+ </details>
+ <h2 style="margin-top:32px">Your shortlist of alternatives</h2>
+ <p class="muted">Tick alternative bases in the Itinerary tab to keep them here while you decide.</p>
+ <div class="cards" id="shortlist"></div>
+ <h2 style="margin-top:32px">Why this order works</h2>
+ <div class="cards">
+  <div class="card"><h3>Straight into Naples</h3><p>Flying into Naples puts you 1h30 from the Amalfi Coast on day one, and you then work north through Italy without backtracking.</p></div>
+  <div class="card"><h3>Majorca in the middle</h3><p>Slow days with Dave's parents and the cousins land mid-trip, just when everyone needs a break from packing up every two days.</p></div>
+  <div class="card"><h3>Greece before the season closes</h3><p>Early October on Naxos still has sea around 22 to 23°C and the wind schools running. Most operators wind down from mid-October, so watch the Naxos dates if you add nights earlier on.</p></div>
+  <div class="card"><h3>Zell am See is optional</h3><p>It adds two flights and a long travel day, but gives the girls a 3,000 m glacier and alpine lakes. Set it to 0 nights and add them to Majorca or Naxos instead.</p></div>
+ </div>
+</div></section>
+
+<style>
+.chips{position:sticky;top:var(--navh,92px);z-index:4;background:var(--bg);display:flex;gap:6px;overflow-x:auto;padding:8px 0;margin:0 0 6px;border-bottom:1px solid var(--line)}
+.chips button{flex:none;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:999px;padding:8px 14px;min-height:44px;cursor:pointer;font-weight:600;font-size:14px}
+.chips button.off{opacity:.45;text-decoration:line-through}
+.chips button:hover{border-color:var(--sea)}
+.vsel{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}.vsel button{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:10px;padding:10px 14px;min-height:44px;cursor:pointer;text-align:left;font-size:14px}.vsel button[aria-pressed=true]{background:var(--sea);color:#fff;border-color:var(--sea)}.vsel small{display:block;opacity:.8;font-size:12px}
+.skipbtn{margin:0 0 12px}
+.base{scroll-margin-top:calc(var(--navh,92px) + 70px);margin:26px 0 10px;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;justify-content:space-between;border-top:3px solid var(--sea);padding-top:12px}
+.base h3{margin:0;font-size:20px}.base .rng{color:var(--soft);font-size:14px;font-weight:600}
+.day{border:1px solid var(--line);border-radius:14px;margin-bottom:10px;background:var(--bg)}
+.day summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:5.2em minmax(0,1fr) auto;gap:12px;align-items:center;padding:14px 16px;min-height:44px}
+.day summary::-webkit-details-marker{display:none}
+.day .dt{font-weight:800;color:var(--hi);line-height:1.2}
+.day .dt small{display:block;font-weight:600;color:var(--soft);font-size:13px}
+.day .pl{font-size:13px;color:var(--soft)}.day .ti{font-weight:600}
+.day .chev{color:var(--soft);transition:transform .2s}.day[open] .chev{transform:rotate(90deg)}
+.day .body{padding:0 16px 16px;display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))}
+.day.free{border-style:dashed}
+.blk{background:var(--card);border-radius:10px;padding:12px 14px}.blk h4{margin:0 0 4px;font-size:13px;color:var(--coral)}
+.blk ul{margin:0;padding-left:18px}.blk li{margin:2px 0}
+.skipnote{color:var(--soft);font-size:14px;margin:4px 0 0}
+.inc{display:inline-flex;align-items:center;gap:8px;font-size:14px;font-weight:600;min-height:44px;cursor:pointer}
+.inc input,.pk input{width:22px;height:22px;accent-color:var(--sea);flex:none}
+.picks{background:var(--card);border-radius:14px;margin:0 0 12px}
+.picks>summary{list-style:none;cursor:pointer;padding:14px 16px;font-weight:700;display:flex;justify-content:space-between;gap:10px;min-height:44px;align-items:center}
+.picks>summary::-webkit-details-marker{display:none}.picks>summary span{font-weight:600;color:var(--soft);font-size:14px;white-space:nowrap}
+.picks .pin{padding:0 16px 14px;display:grid;gap:4px 24px;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}
+.picks h4{margin:8px 0 2px;font-size:13px;color:var(--coral)}
+.pk{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:start;padding:8px 0;border-bottom:1px solid var(--line);cursor:pointer}
+.pk .c{font-weight:700;white-space:nowrap;font-size:14px}.pk small{display:block;color:var(--soft);font-size:13px}
+.meals .mrow{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 0;flex-wrap:wrap}
+.tg{display:inline-flex;border:1px solid var(--line);border-radius:999px;overflow:hidden}.tg button{border:0;background:var(--bg);color:var(--ink);padding:8px 10px;min-height:40px;font-size:13px;cursor:pointer;white-space:nowrap}.tg button[aria-pressed=true]{background:var(--sea);color:#fff}
+.minc{font-size:13px;font-weight:700;color:#1c8a5a}
+.mset{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 12px;font-size:14px}.mset span{color:var(--soft);font-weight:600}.mset button{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:999px;padding:8px 12px;min-height:40px;cursor:pointer;font-size:13px}
+.mp table{font-size:14px}.mp td input{width:4.6em;padding:6px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);text-align:right}
+.pk.cur{cursor:default;background:light-dark(#fff8e0,#2a2610);border-radius:10px;padding:10px;border-bottom:0;margin-bottom:4px}
+.pk .cdot{width:22px;height:22px;border-radius:50%;background:var(--sea);color:#fff;display:grid;place-items:center;font-size:13px;font-weight:800}
+.pk small.up{color:var(--coral);font-weight:600}.pk small.dn{color:#1c8a5a;font-weight:600}
+.tag{display:inline-block;font-size:11px;font-weight:700;color:var(--coral);border:1px solid var(--coral);border-radius:999px;padding:0 6px;margin-left:4px;vertical-align:1px}
+</style>
+<section class="view band" id="v-itinerary"><div class="wrap">
+ <h2>Day by day</h2>
+ <div class="chips" id="locChips" role="navigation" aria-label="Jump to a location"></div>
+ <p class="muted">Each base shows its arrive and leave dates. Use the − and + to change nights; extra nights add free days with ideas, fewer nights trim from the end. Hotel names are examples to check; prices are 2026 estimates for a family of four in shoulder season.</p>
+ <div id="days"></div>
+</div></section>
+
+<style>
+.bud{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:24px;align-items:start}
+@media(min-width:861px){.bud>div:first-child{position:sticky;top:70px}}
+@media(max-width:860px){.bud{grid-template-columns:minmax(0,1fr)}}
+.total{background:var(--sea);color:#fff;border-radius:16px;padding:20px}
+.total .big{font-size:clamp(36px,7vw,52px);font-weight:800;line-height:1}.total .sub{color:#cfe3ee;font-size:14px}
+.seg{display:flex;background:var(--card);border-radius:999px;padding:4px;margin:16px 0 6px}
+.seg button{flex:1;border:0;background:none;color:var(--ink);border-radius:999px;min-height:44px;font-weight:600;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--sea);color:#fff}
+.fx{display:flex;align-items:center;gap:8px;margin-top:14px;flex-wrap:wrap}
+.fx input,.amt{width:6.2em;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);text-align:right}
+.grp{border:1px solid var(--line);border-radius:14px;margin-bottom:10px;overflow:hidden}
+.grp>button{all:unset;box-sizing:border-box;display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px 12px;align-items:center;width:100%;padding:14px 16px;cursor:pointer;min-height:44px}
+.grp>button:focus-visible{outline:3px solid var(--lemon);outline-offset:-3px}
+.grp .gn{font-weight:700}.grp .gs{font-size:13px;color:var(--soft);grid-column:1}
+.grp .gt{font-weight:800;white-space:nowrap;grid-row:1}.grp .gc{color:var(--soft);transition:transform .2s;grid-row:1/3;grid-column:3}
+.grp[data-open="1"] .gc{transform:rotate(90deg)}
+.grp .tr{grid-column:1/3;height:8px;background:var(--card);border-radius:6px;overflow:hidden}.grp .tr i{display:block;height:100%;background:var(--lemon)}
+.grp .items{display:none;padding:0 16px 10px;background:var(--card)}.grp[data-open="1"] .items{display:block}
+.grp.skip{opacity:.5}
+.li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.li:last-child{border-bottom:0}.li.off{opacity:.4}
+.li .lab{font-size:15px}.li .sum{font-size:13px;color:var(--soft);display:block}
+.li .ed{display:flex;align-items:center;gap:6px;justify-content:flex-end}.li .cur{font-size:12px;color:var(--soft)}
+.li .lt{font-weight:700;white-space:nowrap;text-align:right;min-width:5.5em}
+.tools{display:flex;gap:8px;margin:0 0 12px;flex-wrap:wrap}
+.tools button{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:999px;padding:8px 14px;min-height:44px;cursor:pointer;font-size:15px}
+</style>
+<section class="view band" id="v-budget"><div class="wrap">
+ <h2>Estimated cost</h2>
+ <p class="muted">See the budget by section or by place, and tap any row to break it down. Accommodation and food follow your nights automatically. Every amount is editable. Long-haul flights are on points, so only taxes and carrier charges are counted.</p>
+ <div class="bud">
+  <div>
+   <div class="total"><div class="sub">Total for four, AUD</div><div class="big" id="tot">$0</div><div class="sub" id="pp"></div></div>
+   <div class="seg" role="group" aria-label="Group budget"><button type="button" data-v="cat">By section</button><button type="button" data-v="loc">By location</button></div>
+   <div class="fx"><label for="fx">1 EUR =</label><input id="fx" type="number" step="0.01" value="1.65"><span>AUD</span></div>
+   <p class="muted">Early-December 2026 mid-market rate. Card and bank rates are usually 2 to 3% worse.</p>
+   <button class="btn" id="reset" type="button">Reset amounts</button>
+  </div>
+  <div>
+   <div class="tools"><button type="button" id="openAll">Show all breakdowns</button><button type="button" id="closeAll">Hide all</button></div>
+   <div id="lines"></div>
+  </div>
+ </div>
+</div></section>
+
+<style>
+.pts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:14px}
+.ok{color:#1c8a5a}.short{color:var(--coral)}
+.row{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid var(--line);align-items:center}
+</style>
+<section class="view band" id="v-flights"><div class="wrap">
+ <h2>Flights and points plan</h2>
+ <p>Choose which way round to use your points. The itinerary, flights and budget all follow your choice.</p>
+ <div class="fpsel" role="group" aria-label="Flight plan"></div>
+ <div class="pts">
+  <div class="card">
+   <h3 id="qT"></h3>
+   <div id="qP"></div>
+   <div class="row"><span>Balance</span><input class="amt" id="qBal" type="number" value="250000"></div>
+   <div class="row"><span>Points per seat, one way</span><input class="amt" id="qSeat" type="number" value="69900"></div>
+   <div class="row"><span>Four seats</span><b id="qNeed"></b></div>
+   <div class="row"><span>Left over</span><b id="qLeft"></b></div>
+   <p class="muted" id="qN"></p>
+  </div>
+  <div class="card">
+   <h3 id="vT"></h3>
+   <div id="vP"></div>
+   <div class="row"><span>Balance</span><input class="amt" id="vBal" type="number" value="201000"></div>
+   <div class="row"><span>Points per seat, one way</span><input class="amt" id="vSeat" type="number" value="56000"></div>
+   <div class="row"><span>Four seats</span><b id="vNeed"></b></div>
+   <div class="row"><span>Left over</span><b id="vLeft"></b></div>
+   <p class="muted" id="vN"></p>
+   <p class="muted">Any shortfall is costed in the Budget under Points top-ups.</p>
+  </div>
+ </div>
+<style>
+.fl{border:1px solid var(--line);border-radius:14px;margin-bottom:12px;overflow:hidden}
+.fl .fh{display:grid;grid-template-columns:5.2em minmax(0,1fr) auto;gap:12px;align-items:center;padding:14px 16px;background:var(--card)}
+.fl .fh .dt{font-weight:800;color:var(--hi);line-height:1.2}.fl .fh .dt small{display:block;color:var(--soft);font-weight:600;font-size:13px}
+.fl .rt{font-weight:700}.fl .rt small{display:block;font-weight:400;color:var(--soft);font-size:13px}
+.fl .cost{text-align:right;font-weight:800;white-space:nowrap}.fl .cost small{display:block;font-weight:600;color:var(--soft);font-size:12px}
+.opt{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:12px 16px;border-top:1px solid var(--line);align-items:start}
+.opt .al{font-weight:700}.opt .tm{font-variant-numeric:tabular-nums;white-space:nowrap}.opt .nt{grid-column:1/3;font-size:13px;color:var(--soft)}
+.opt .pr{text-align:right;white-space:nowrap;font-weight:700}
+.opt.best{background:light-dark(#fff8e0,#2a2610)}.badge{display:inline-block;font-size:11px;font-weight:700;background:var(--lemon);color:#2b2200;border-radius:999px;padding:1px 8px;margin-left:6px;vertical-align:2px}
+.fpsel{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:10px;margin:8px 0 18px}
+.fpsel button{border:2px solid var(--line);background:var(--bg);color:var(--ink);border-radius:14px;padding:14px 16px;text-align:left;cursor:pointer;min-height:44px;font-size:15px}
+.fpsel button b{display:block;font-size:17px;margin-bottom:2px}.fpsel button small{display:block;color:var(--soft);font-size:13px;margin-top:4px}
+.fpsel button[aria-pressed=true]{border-color:var(--sea);background:var(--card)}:root[data-theme=dark] .fpsel button[aria-pressed=true]{border-color:var(--lemon)}
+.ftot{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 14px}.ftot span{background:var(--card);border-radius:999px;padding:8px 14px;font-weight:600;font-size:14px}
+</style>
+ <h2 style="margin-top:28px">Every flight, with times and alternatives</h2>
+ <p class="muted">Dates follow your plan. Times and flight numbers are from current 2026 timetables, so treat them as a guide: 2027 times are loaded about 11 months ahead for long-haul and later for short-haul. Prices are 2026 estimates per person, one way, economy with a checked bag where it is extra.</p>
+ <div class="ftot" id="ftot"></div>
+ <div id="flights"></div>
+ <h2 style="margin-top:28px">If the seats aren't there</h2>
+ <div class="cards">
+  <div class="card"><h3>Split 2 and 2</h3><p>Book two seats on one date and two on the next, or two on points and two on a cash fare. Families often find two seats when four never show.</p></div>
+  <div class="card"><h3>Top up the gap</h3><p>Transfer credit card points or buy the small shortfall. Usually far cheaper than a cash ticket.</p></div>
+  <div class="card"><h3>Shift a day</h3><p>Midweek departures have far more reward space. Change the departure date above and the whole trip moves with it.</p></div>
+  <div class="card"><h3>Velocity all the way</h3><p>Athens to Sydney through Doha on Velocity runs about 80,000 points each in economy, which covers two of you. Pay cash for the other two.</p></div>
+ </div>
+
+</div></section>
+
+<section class="view band" id="v-passes"><div class="wrap">
+ <h2>Passes and discounts that save money</h2>
+ <p class="muted">At 14 and 16 both girls still count as under 18 almost everywhere, and the younger one is under 15 for Italian trains.</p>
+ <div class="cards" id="passList"></div>
+</div></section>
+
+<style>
+.ck{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px;align-items:start;padding:12px 0;border-bottom:1px solid var(--line)}
+.ck input{width:24px;height:24px;margin-top:2px;accent-color:var(--sea)}.ck .when{font-size:13px;color:var(--coral);font-weight:600}
+.ck.done .what{text-decoration:line-through;color:var(--soft)}
+.prog{height:10px;background:var(--card);border-radius:6px;overflow:hidden;margin:8px 0 16px}.prog i{display:block;height:100%;background:var(--sea);width:0}
+</style>
+<section class="view band" id="v-checklist"><div class="wrap">
+ <h2>Booking checklist</h2>
+ <p class="muted" id="ckCount"></p><div class="prog"><i id="ckBar"></i></div>
+ <div id="ckList"></div>
+ <p class="muted">Every change saves to the family’s shared trip, so it shows on all your devices.</p>
+</div></section>
+</main>
+
+<footer class="band muted" style="border-top:1px solid var(--line)"><div class="wrap">Prices and schedules are estimates from late 2026 research and will move before September 2027. Confirm every time and fare when booking.</div></footer>
+
+<script>
+window.startPlanner=()=>{
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const store={get(k,d){const v=window.TRIP.state[k];return v===undefined?d:JSON.parse(JSON.stringify(v))},set(k,v){window.TRIP.set(k,v)}};
+const WD=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'],MO=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const fd=d=>`${WD[d.getDay()]} ${d.getDate()} ${MO[d.getMonth()]}`;
+const add=(d,n)=>{const x=new Date(d);x.setDate(x.getDate()+n);return x};
+const parseStart=v=>{const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(v||'');return m?new Date(+m[1],m[2]-1,+m[3]):new Date(2027,8,10)};
+
+/* ---------- stops and days ---------- */
+const S=[
+ {id:'naples',n:'Naples',lon:14.27,lat:40.85,dx:10,dy:-6,a:'start',def:2,rate:210,food:40,
+  how:'Fly Sydney to Dubai to Naples',
+  go:['Emirates Sydney to Dubai, then flydubai Dubai to Naples (daily). About 26 to 28 hours door to door','Naples airport to the centre: fixed-fare taxi about 20 min, or Alibus to the port and station','Fallback if routed via Rome: Frecciarossa Rome to Naples, about 1h10 from Termini'],
+  stay:['Chiaia seafront or the historic centre','Example: Palazzo Caracciolo (MGallery), about €180 to €230 a night for a family room or two connecting rooms'],
+  days:[['Arrive in Naples',['Settle in and keep the first evening easy','Pizza at L’Antica Pizzeria da Michele or Sorbillo','Stroll Via Toledo and the Galleria Umberto']],
+   ['Pompeii',['Circumvesuviana Napoli Garibaldi to Pompei Scavi, about 35 to 40 min, covered by the ArteCard','Pompeii first thing, allow 3 to 4 hours, hats and water','Afternoon: National Archaeological Museum, or the Vesuvius crater walk']]],
+  extra:['Herculaneum: smaller, better preserved, less crowded than Pompeii','Ferry to Procida for a lazy island day','Naples underground tour (Napoli Sotterranea)']},
+ {id:'amalfi',n:'Amalfi Coast',lon:14.55,lat:40.62,dx:10,dy:16,a:'start',def:3,rate:380,food:45,
+  how:'Private transfer or ferry',
+  go:['Easiest with bags: private transfer Naples to Praiano, about 1h30, €160 to €190 for four','Scenic: ferry Molo Beverello to Positano, 1h15 to 2h (September timetable), then taxi','Avoid the SITA bus with luggage; it is often full'],
+  stay:['Praiano: quieter, cheaper, between Positano and Amalfi','Or Positano’s Fornillo beach end. Budget €300 to €450 a night (Positano can top €500)'],
+  days:[['Down the coast to Praiano',['Swim off the rocks at Marina di Praia','Sunset aperitivo with Positano views']],
+   ['Boat day',['Shared boat to Capri or along the coast, about €80 to €100 each, or private from about €600','Swim stops at grottos; the girls will love jumping off the boat']],
+   ['Path of the Gods',['SITA bus to Bomerano, walk to Nocelle, about 3 hours, mostly downhill','Or ferry to Amalfi town and bus up to Ravello’s gardens']]],
+  extra:['Fiordo di Furore and a swim at Marina di Praia','Lemon farm tour and cooking class in Amalfi','Beach club day at Fornillo']},
+ {id:'rome',n:'Rome',lon:12.5,lat:41.9,dx:-10,dy:-8,a:'end',def:3,rate:320,food:40,
+  how:'Ferry to Salerno, Frecciarossa',
+  go:['Ferry Amalfi to Salerno, 35 to 70 min','Frecciarossa Salerno to Roma Termini, about 1h40 to 2h (FrecciaFAMILY)'],
+  stay:['Two-bedroom apartment in Monti or Trastevere, about €280 to €350 a night'],
+  days:[['Arrive in Rome',['Evening walk: Trevi Fountain, Pantheon, Piazza Navona, gelato']],
+   ['Ancient Rome',['Colosseum, Roman Forum and Palatine on one ticket. Book on the official site 30 days out, including free tickets for the girls','Dinner in Campo de’ Fiori or Trastevere']],
+   ['Vatican and food',['Vatican Museums and Sistine Chapel, earliest slot','Climb St Peter’s dome','Evening Trastevere food tour, about €70 to €90 each']]],
+  extra:['Borghese Gallery and a rowboat in Villa Borghese','Day trip to Tivoli (Villa d’Este fountains)','Pasta-making class']},
+ {id:'pisa',n:'Pisa',lon:10.4,lat:43.72,dx:10,dy:-8,a:'start',def:1,rate:180,food:40,
+  how:'Train via Florence',
+  go:['Frecciarossa Roma to Firenze SMN 1h35, then regional to Pisa about 1h','Or Intercity direct Roma to Pisa, 2h45 to 3h'],
+  stay:['Pisa near the station, or Lucca (20 min by train, walled town), €160 to €200'],
+  days:[['Leaning Tower',['Leaning Tower climb, €20 each, timed slots, book ahead','Lucca option: hire bikes and ride the city walls at sunset']]],
+  extra:['Day trip to Florence: Duomo, Ponte Vecchio, Uffizi','Cinque Terre day trip by train']},
+ {id:'nice',n:'Nice + Monaco',lon:7.3,lat:43.7,dx:-10,dy:-10,a:'end',def:2,rate:260,food:45,
+  how:'Coastal train via Genoa',
+  go:['Train Pisa to Genova to Ventimiglia to Nice, about 5h30 to 6h30 with 2 to 3 changes. Sit on the left for sea views'],
+  stay:['Apartment near Old Town or Gare Thiers, about €230 to €290 a night','Nice is cheaper than Monaco and has the flight to Palma'],
+  days:[['Along the Riviera',['Promenade des Anglais, Cours Saleya, Castle Hill lookout']],
+   ['Monaco day',['TER train Nice to Monaco-Monte-Carlo, 20 to 25 min','Changing of the guard at the Prince’s Palace, 11:55','Oceanographic Museum, then walk the F1 circuit: tunnel, harbour, Casino Square']]],
+  extra:['Èze village and the Nietzsche path down to the sea','Antibes old town and beach','Villefranche-sur-Mer swim']},
+ {id:'alaro',n:'Alaró, Majorca',lon:2.79,lat:39.7,dx:0,dy:22,a:'middle',def:6,rate:0,food:20,
+  how:'Fly Nice to Palma, family pick-up',
+  go:['easyJet or Iberia Nice to Palma, 1h25. Only a few flights a week, so pick your Nice dates around the flight day','Family pick-up at Palma airport, or a taxi to Alaró, about 25 min (€40 to €50)'],
+  stay:['Staying with family in Alaró, so no accommodation or car hire to pay for'],
+  days:[['Fly to Palma, drive to Alaró',['Settle in, long family dinner']],
+   ['Sóller by vintage train',['Tren de Sóller from Palma, tram to Port de Sóller','Gentle enough for the grandparents and the boys alike']],
+   ['Castell d’Alaró',['Walk 45 min from Es Verger to the castle ruins with the cousins','Afternoon pool or village time with Dave’s parents']],
+   ['Beach day',['Es Trenc (long, shallow, easy for the boys) or Caló des Moro (stunning, steep path)','Coves del Drach show cave and underground lake concert']],
+   ['Palma and the surf wave',['La Seu cathedral, old town lanes, ensaïmadas','Afternoon: surf the FlowRider wave at Wave House in Magaluf, 20 min from Palma','Or a boat trip around the bay if the grandparents are keen']],
+   ['Free family day',['Laundry, rest, Alaró market or a long lunch']]],
+  extra:['Formentor peninsula drive and lookout','Valldemossa village and Deià','Snorkel and paddleboard at Cala Agulla']},
+ {id:'zell',n:'Zell am See',lon:12.8,lat:47.32,dx:10,dy:4,a:'start',def:2,rate:300,food:40,opt:1,
+  how:'Fly to Salzburg, train',
+  go:['Eurowings Palma to Salzburg direct, 2h05 (seasonal, confirm the 2027 timetable)','ÖBB train Salzburg Hbf to Zell am See, about 1h30','Backup: fly to Munich (many daily), train about 3h'],
+  stay:['Summer Card partner hotel or apartment, about €260 to €340 a night'],
+  days:[['Into the Alps',['Lakeside walk into the old town','Pick up your free Summer Card at check-in']],
+   ['Glacier and lake',['Kitzsteinhorn "Top of Salzburg" at 3,029 m, often snow underfoot','Schmittenhöhe cable car and a boat on Lake Zell, all included']]],
+  extra:['Kaprun high alpine reservoirs (included with the card)','Sigmund Thun Gorge walk','Day trip to Salzburg old town']},
+ {id:'athens',n:'Athens',lon:23.73,lat:37.98,dx:-10,dy:-8,a:'end',def:2,rate:260,food:30,
+  how:'Train to Munich, fly',
+  go:['Train Zell am See to Munich Airport about 3h, then Aegean or Lufthansa to Athens, 2h20','Skipping Zell? Palma to Athens with one stop, usually via Barcelona or Rome'],
+  stay:['Plaka or Koukaki, walking distance to the Acropolis. Look for a rooftop pool; about €220 to €300 a night'],
+  days:[['Fly to Athens',['Dinner with an Acropolis view']],
+   ['Acropolis',['Acropolis at 8am opening, before heat and crowds','Acropolis Museum, then Plaka and Anafiotika','Sunset on Lycabettus Hill']]],
+  extra:['Cape Sounion and the Temple of Poseidon at sunset','Central Market and Monastiraki flea market']},
+ {id:'naxos',n:'Naxos',lon:25.38,lat:37.1,dx:-6,dy:20,a:'end',def:7,rate:240,food:30,
+  how:'Ferry from Piraeus',
+  go:['Metro or taxi to Piraeus, 30 to 45 min','Blue Star ferry about 5h20 to 6h (bigger, steadier, cheaper) or Seajets about 4h15, about €40 to €80 each'],
+  stay:['Villa near Agios Prokopios or Plaka beach, ideally shared with Dave’s family, about €200 to €280 a night for your share'],
+  days:[['Ferry to Naxos',['Sunset at the Portara, dinner in Chora']],
+   ['Learn to windsurf',['Windsurf lessons at Laguna, 10 min from town: flat, shallow water made for beginners','Afternoon swim at Agios Prokopios']],
+   ['Kite or wing foil',['Kitesurf or wing foil taster at Mikri Vigla, lessons from about €80 an hour','Non-kiters: soft sand and shallow water at Plaka']],
+   ['Koufonissia boat day',['Turquoise swimming coves, about €60 each']],
+   ['Kayak and SUP',['Sea kayak to Rina Cave, or stand-up paddleboards','Plaka beach for tubes and parasailing']],
+   ['Island villages',['Halki and Apiranthos, the Kouros statues, taverna lunch','Optional Discover Scuba Diving for the girls']],
+   ['Last beach day',['Favourite beach, one last lesson, pack']]],
+  extra:['Boat cruise to Delos and Mykonos','Hike Mount Zas, the highest peak in the Cyclades','Another day of lessons while the wind is up'],
+  out:'Olympic Air or Sky Express Naxos to Athens, 45 min (or morning ferry)',outHow:'Fly Naxos to Athens to Doha',
+  vars:[{key:'naxos',label:'Naxos villa',sub:'Self-catered, book lessons as you go'},
+   {key:'paleros',label:'Mark Warner Paleros',sub:'Beach club, sailing and windsurf included',n:'Paleros resort',lon:20.88,lat:38.78,dx:-10,dy:16,a:'end',rate:570,food:20,
+    how:'Fly Athens to Preveza, short transfer',
+    go:['Sky Express or Olympic Air Athens to Preveza (Aktion), about 1h','Transfer to the resort, about 40 min','Mark Warner mostly sells packages with UK flights, so ask them about a stay without flights'],
+    stay:['Mark Warner Paleros Beach Resort on the Ionian coast, half board. 2027 season runs to 24 October','Rough guide €500 to €650 a night for four, with breakfast, dinner and 20+ activities included'],
+    days:[['Arrive at the beach club',['Settle in and sign up for the week’s sailing and windsurf sessions']],['Dinghy sailing',['Free expert tuition. At 14 and over, the girls can join the adult coaching sessions']],['Windsurf and wing foil',['Lessons on the resort’s own waterfront, all gear included']],['Kayak and paddleboard',['Paddle the coast to nearby coves']],['Island boat day',['Day trip to Lefkada or Meganisi (extra cost)']],['Tennis, padel and pool',['Afternoon off the water, evening in Paleros village']],['Last day on the water',['Join a fun regatta, pack']]],
+    extra:['Another sailing day while the wind is good','Lefkada town and beaches'],
+    out:'Transfer to Preveza, then Sky Express or Olympic Air to Athens, about 1h',outHow:'Fly Preveza to Athens to Doha'},
+   {key:'greg',label:'Club Med Gregolimano',sub:'All-inclusive on Evia, drive from Athens',n:'Evia resort',lon:23.0,lat:38.97,dx:10,dy:-8,a:'start',rate:850,food:0,
+    how:'Drive or transfer from Athens, about 3h',
+    go:['Hire car or resort transfer from Athens, about 3 hours, with a short car ferry (Arkitsa to Loutra Aidipsou)','Check the 2027 season end date before booking; Greek resorts like this usually close in October'],
+    stay:['Club Med Gregolimano, northern Evia: all-inclusive, with sailing and windsurfing among the included water sports','Rough guide €800 to €950 a night for four, with all meals, drinks and most activities included'],
+    days:[['Arrive on Evia',['Pool, beach and a resort tour']],['Learn to sail',['Group sailing lessons on the bay']],['Windsurf and paddleboard',['Lessons and free use of the gear']],['Water sports day',['Try whatever the girls liked most; ask what is included that week']],['Tennis and the pool',['Slower day, spa for the adults']],['Explore Evia',['Drive to Loutra Aidipsou hot springs by the sea']],['Last day on the water',['One more sail, pack']]],
+    extra:['Another day on the water','Hot springs at Loutra Aidipsou'],
+    out:'Drive or transfer back to Athens airport, about 3h',outHow:'Transfer to Athens, fly to Doha'},
+   {key:'london',label:'London package deal',sub:'Fly Palma to London, 1-week activity package, then Athens',n:'Rhodes package',lon:28.0,lat:36.1,dx:-10,dy:16,a:'end',rate:0,food:20,
+    how:'Fly Palma to London, package flight to Rhodes',
+    go:['easyJet or British Airways Palma to London Gatwick, about 2h20','One night near Gatwick: package flights usually leave early in the morning','Mark Warner package flight Gatwick to Rhodes, about 3h45, transfer to Kamari Beach Resort'],
+    stay:['Mark Warner Kamari Beach Resort, Lardos Beach, Rhodes: half board, 20+ activities and sailing and windsurf coaching included','Package for four estimated at about £4,200 (about A$8,400) with flights from Gatwick. At 14 and 16 the girls join the adult coaching','You skip the return flight to London and go on to Athens instead'],
+    days:[['Palma to London',['Fly to Gatwick, night at an airport hotel']],['Fly to Rhodes',['Morning package flight, transfer to the resort, sign up for sessions']],['Dinghy sailing',['Free expert tuition on the resort waterfront']],['Windsurf and paddleboard',['Lessons and gear included']],['Lindos day',['Lindos acropolis and St Paul’s Bay, about 15 min away (extra cost)']],['Tennis, padel and pool',['Afternoon off the water']],['Rhodes Old Town',['Medieval walled city, about 1 hour away (extra cost)']],['Last day on the water',['Fun regatta, pack']]],
+    extra:['Another sailing day','Snorkel at Anthony Quinn Bay'],
+    out:'Metro or taxi to Athens airport, about 40 min',outHow:'Fly Athens to Doha'}]},
+ {id:'doha',n:'Doha',lon:29.5,lat:36.4,dx:-8,dy:22,a:'end',def:2,rate:90,food:40,opt:1,off:1,
+  how:'Fly Naxos to Athens to Doha',
+  go:['Olympic Air or Sky Express Naxos to Athens, 45 min (or morning ferry)','Qatar Airways Athens to Doha, about 4h'],
+  stay:['Qatar’s stopover package, 4-star from US$14 a person a night'],
+  days:[['To the Gulf',['Souq Waqif in the evening']],
+   ['Desert and museums',['Museum of Islamic Art in the morning','Afternoon desert safari: dune bashing and the Inland Sea']]],
+  extra:['Katara Cultural Village and beach','National Museum of Qatar']}
+];
+const DEF=Object.fromEntries(S.map(s=>[s.id,s.def]));
+let N=Object.assign({},DEF,store.get('eu27-n2',{}));
+const startEl=$('#start'),endEl=$('#end');
+const iso=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+let ANC=store.get('eu27-anc',{k:'start',v:store.get('eu27-start','2027-09-10')});
+/* NSW public holidays (nsw.gov.au). Bank Holiday is excluded: it is not a holiday for most workers */
+const PH={'2026-10-05':'Labour Day','2026-12-25':'Christmas Day','2026-12-28':'Boxing Day (additional)','2027-01-01':'New Year’s Day','2027-01-26':'Australia Day','2027-03-26':'Good Friday','2027-03-27':'Easter Saturday','2027-03-28':'Easter Sunday','2027-03-29':'Easter Monday','2027-04-25':'Anzac Day','2027-04-26':'Anzac Day (additional)','2027-06-14':'King’s Birthday','2027-10-04':'Labour Day','2027-12-25':'Christmas Day','2027-12-26':'Boxing Day','2027-12-27':'Christmas (additional)','2027-12-28':'Boxing Day (additional)','2028-01-01':'New Year’s Day','2028-01-03':'New Year’s Day (additional)','2028-01-26':'Australia Day','2028-10-02':'Labour Day'};
+/* NSW government school terms, eastern division, first to last student days */
+const TERMS=[['2026-07-21','2026-09-25'],['2026-10-13','2026-12-17'],['2027-02-03','2027-04-09'],['2027-04-29','2027-07-02'],['2027-07-20','2027-09-24'],['2027-10-11','2027-12-17']];
+const LV=Object.assign({dep:true,arr:true,rec:false},store.get('eu27-lv',{}));
+const MFULL=['January','February','March','April','May','June','July','August','September','October','November','December'];
+const split=m=>Object.entries(m).map(([k,v])=>`${v} in ${k}`).join(', ');
+const leaveCalc=p=>{const wm={},sm={};
+ let a=p.dep,b=p.homeArr;if(!LV.dep)a=add(a,1);if(!LV.arr)b=add(b,-1);if(LV.rec)b=add(b,1);
+ let work=0,hol=[];for(let d=new Date(a);d<=b;d=add(d,1)){const wd=d.getDay(),k=iso(d);if(wd===0||wd===6)continue;if(PH[k]){hol.push(`${PH[k]}, ${fd(d)}`);continue}work++;const mn=MFULL[d.getMonth()];wm[mn]=(wm[mn]||0)+1}
+ let sch=0;for(let d=new Date(p.dep);d<=add(p.homeArr,1);d=add(d,1)){const wd=d.getDay(),k=iso(d);if(wd===0||wd===6||PH[k])continue;if(d.getTime()===add(p.homeArr,1).getTime()&&!LV.rec)continue;if(TERMS.some(t=>k>=t[0]&&k<=t[1])){sch++;const mn=MFULL[d.getMonth()];sm[mn]=(sm[mn]||0)+1}}
+ $('#leave').textContent=`${work} days`;
+ $('#leaveS').textContent=`${split(wm)}. Weekdays from ${fd(a)} to ${fd(b)}, less ${hol.length} public holiday${hol.length===1?'':'s'}`;
+ $('#school').textContent=`${sch} days`;
+ const inTerm=TERMS.find(t=>iso(p.dep)>=t[0]&&iso(p.dep)<=t[1]);
+ $('#schoolS').textContent=sch?split(sm)+'. NSW government school terms; check your school’s dates':'Fits inside the school holidays';
+ $('#phList').textContent=(hol.length?`NSW public holidays during the trip: ${hol.join('; ')}. `:'No NSW public holidays fall on weekdays during the trip. ')+'Spring school holidays 2027 run Mon 27 Sep to Fri 8 Oct; students go back Mon 11 Oct.';
+ store.set('eu27-lv',LV);
+};
+const totalNights=()=>S.reduce((a,s)=>a+(N[s.id]||0),0);
+const syncDates=p=>{
+ {const dd=Math.round((p.homeArr-p.dep)/864e5)+1;$('#sbDates').textContent=`${fd(p.dep)} → ${fd(p.homeArr)} ${p.homeArr.getFullYear()}`;$('#sbLen').textContent=`${dd} days`}
+ startEl.value=iso(p.dep);endEl.value=iso(p.homeArr);
+ const fs=ANC.k==='start';$('#boxS').classList.toggle('fixed',fs);$('#boxE').classList.toggle('fixed',!fs);
+ const days=Math.round((p.homeArr-p.dep)/864e5)+1;
+ const WDF=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'],MOF=['January','February','March','April','May','June','July','August','September','October','November','December'],longd=d=>`${WDF[d.getDay()]} ${d.getDate()} ${MOF[d.getMonth()]} ${d.getFullYear()}`;
+ $('#wdS').textContent=longd(p.dep);$('#wdE').textContent=longd(p.homeArr);
+ $('#stS').textContent=fs?'Fixed':`Worked out from ${days} days`;$('#stE').textContent=fs?`Worked out from ${days} days`:'Fixed';
+ $('#tlen').textContent=`${days} days`;leaveCalc(p);$('#tlenS').textContent=`${p.nights} nights on the ground, 2 travel days`;
+};
+
+const plan=()=>{
+ const dep=ANC.k==='start'?parseStart(ANC.v):add(parseStart(ANC.v),-(totalNights()+2));let cur=add(dep,1);
+ const out=ES().map(s=>{const from=new Date(cur),nights=N[s.id]||0,to=add(cur,nights);cur=to;return{s,nights,from,to}});
+ return{dep,legs:out,homeDep:cur,homeArr:add(cur,1),nights:out.reduce((a,l)=>a+l.nights,0)};
+};
+
+/* ---------- things to do and alternatives ---------- */
+/* events: [id, name, EUR for the family, note, default ticked]  alts: [name, EUR a night, why] */
+const PX={
+ naples:{ev:[['pompeii','Pompeii (ArteCard for 2 adults, girls free)',64,'Allow 3 to 4 hours',1],['mann','National Archaeological Museum',0,'Covered by the ArteCard',1],['pizza','Pizza night at da Michele or Sorbillo',50,'Queue early',1],['herc','Herculaneum',0,'Smaller, better preserved; covered by the ArteCard',0],['vesuvius','Vesuvius crater walk',110,'Bus up from Pompeii, timed tickets',0],['sotter','Naples underground tour',70,'Greek and Roman tunnels under the city',0],['procida','Ferry day to Procida',100,'Colourful, quiet island 40 min away',0]],
+  alts:[['Sorrento',260,'Flatter and easy with kids; ferries to Capri and the coast, train to Pompeii'],['Naples Chiaia seafront',220,'Calmer than the centre, walk to the waterfront']]},
+ amalfi:{ev:[['boat','Shared boat day, Capri or the coast',380,'Swim stops at grottos',1],['path','Path of the Gods hike',20,'About 3 hours, bus fares only',1],['ravello','Amalfi town and Ravello gardens',60,'Ferry and bus, Villa Rufolo entry',0],['pboat','Private boat for the four of you',700,'Your own schedule, more swim stops',0],['lemon','Lemon farm tour and cooking class',400,'Great for a 14 and 16 year old',0],['kayak','Sea kayak from Positano or Praiano',160,'Morning, before the wind picks up',0]],
+  alts:[['Positano',500,'The postcard; beach, ferries at the door, but steps and price'],['Amalfi town',350,'Ferry hub and flat-ish streets; busy by day'],['Sorrento',280,'Cheaper, more choice, ferries along the coast']]},
+ rome:{ev:[['colos','Colosseum, Forum and Palatine',36,'Adults pay, girls free with booking',1],['vatican','Vatican Museums and Sistine Chapel',90,'Earliest slot',1],['food','Trastevere food tour',280,'Evening, 3 hours',1],['under','Colosseum underground and arena',100,'Full Experience ticket, sells out',0],['borghese','Borghese Gallery and rowboats',70,'Timed 2-hour slots',0],['pasta','Pasta-making class',300,'Fun hands-on afternoon',0],['tivoli','Day trip to Tivoli fountains',80,'Villa d’Este, train or bus',0]],
+  alts:[['Prati, near the Vatican',280,'Quieter streets, good metro, easy Vatican morning'],['Hotel with a pool',380,'Worth it if the weather is still hot']]},
+ pisa:{ev:[['tower','Leaning Tower climb',80,'€20 each, timed slots',1],['lucca','Bike the Lucca walls',40,'Sunset is best',0],['flor','Day trip to Florence',150,'Duomo, Ponte Vecchio, gelato',0],['cinque','Cinque Terre day',120,'Train between the five villages',0]],
+  alts:[['Lucca',180,'Walled town 20 min away, nicer evening than Pisa'],['Florence, 2 nights',300,'Add a night and see Florence properly'],['Monterosso, Cinque Terre',280,'On the way to Nice; beach and village hopping']]},
+ nice:{ev:[['oceano','Oceanographic Museum, Monaco',75,'Aquarium on the cliff',1],['guard','Changing of the guard',0,'Prince’s Palace at 11:55',1],['palace','Prince’s Palace state rooms',50,'Opens seasonally, check dates',0],['eze','Èze village and Nietzsche path',20,'Bus up, walk down to the sea',0],['ebike','Nice e-bike tour',200,'Promenade to Castle Hill',0],['antibes','Antibes beach day',30,'Train 20 min',0]],
+  alts:[['Menton',200,'Cheaper, quieter, beach town 10 min from Monaco'],['Beausoleil',220,'Walk into Monaco, French prices'],['Villefranche-sur-Mer',300,'Beautiful bay; between Nice and Monaco']]},
+ alaro:{ev:[['wave','Wave House surf session, Magaluf',160,'FlowRider surf wave, about 35 min from Alaró. Book ahead; check 2027 prices and hours',1],['soller','Tren de Sóller and tram',150,'Vintage train through the mountains',1],['castell','Castell d’Alaró walk',0,'45 min up, refuge lunch',1],['drach','Coves del Drach',100,'Underground lake concert',1],['bay','Palma bay boat trip',150,'Easy outing for the grandparents',1],['formentor','Formentor drive and lookout',20,'Go early, parking fills',0],['snork','Snorkel and paddleboard hire',120,'Cala Agulla or Cala Mondragó',0],['water','Water park day with the cousins',150,'Check closing date; some shut late September',0],['vall','Valldemossa and Deià',20,'Mountain villages and coffee',0]],
+  alts:[['Two nights at Port de Pollença',220,'Calm beach bay if you want a break from base'],['Stay in Palma old town',250,'If Alaró is full; 25 min drive']]},
+ zell:{ev:[['card','Glacier, Schmittenhöhe and lake boat',0,'All included with the Summer Card',1],['extras','Mountain lunches and extras',120,'Card covers the lifts',1],['para','Tandem paragliding',400,'Weather permitting',0],['tob','Summer toboggan at Maiskogel',60,'Big hit with teens',0],['salz','Day trip to Salzburg',80,'Old town and Mirabell gardens',0]],
+  alts:[['Lake Garda (Riva del Garda)',250,'Fly Palma to Verona; windsurf, canyoning, warmer'],['Dolomites (Ortisei)',280,'Huge scenery, but many lifts close in early October'],['Interlaken, Switzerland',400,'Jungfrau region; dearer but spectacular']]},
+ athens:{ev:[['acro','Acropolis and Acropolis Museum',180,'8am opening',1],['sounion','Cape Sounion sunset trip',160,'Temple of Poseidon',0],['afood','Athens food tour',260,'Central Market and street food',0],['stad','Panathenaic Stadium',40,'Run a lap of the 1896 Olympic track',0]],
+  alts:[['Athens Riviera, Vouliagmeni',300,'Beach hotel 30 min out; swim after the Acropolis'],['Koukaki',230,'Local feel, 5 min walk to the Acropolis']]},
+ naxos:{ev:[['wind','Windsurf and kite lessons, gear hire',500,'Laguna and Mikri Vigla',1],['koufo','Koufonissia boat day',260,'Turquoise coves',1],['kayak','Sea kayak or SUP to Rina Cave',150,'Calm morning water',1],['villages','Mountain villages drive',0,'Halki, Apiranthos, Kouros statues',1],['delos','Delos and Mykonos cruise',300,'Full day',0],['scuba','Discover Scuba Diving for the girls',360,'No experience needed',0],['kite3','3-day kitesurf course for the girls',900,'If they catch the bug',0],['zas','Hike Mount Zas',0,'Highest peak in the Cyclades',0]],
+  alts:[['Paros',260,'Golden Beach windsurfing, Naoussa village; close to Naxos'],['Chania, Crete',220,'Bigger island, Balos and Elafonisi beaches, warmer late in October'],['Milos',260,'Boat trips to Kleftiko caves, wild swimming']]},
+ doha:{ev:[['safari','Desert safari and Inland Sea',255,'Afternoon into sunset',1],['mia','Museum of Islamic Art',50,'Free gardens and park',1],['nmq','National Museum of Qatar',60,'Striking building',0],['quest','Doha Quest indoor theme park',150,'Good for a hot afternoon',0],['dhow','Dhow cruise on the bay',60,'Evening',0]],
+  alts:[['Dubai',300,'Emirates via Dubai suits Qantas points; Aquaventure, desert, Burj Khalifa'],['Abu Dhabi',260,'Yas Island theme parks; check which airline you’d fly']]}
+};
+PX.dubai={ev:[['dsafari','Desert safari with dinner',360,'Afternoon into evening',1],['burj','Burj Khalifa At the Top',260,'Book an early slot',1],['abra','Old Dubai creek, souks and abra ride',10,'Gold and spice souks',1],['aqua','Aquaventure Waterpark',520,'Atlantis, a full day',0],['dmaq','Dubai Mall aquarium tunnel',150,'Easy indoor option',0]],
+ alts:[['Abu Dhabi',260,'Yas Island theme parks, an hour from Dubai'],['Doha',90,'Qatar’s stopover deal, which is Plan A']]};
+PX.paleros={ev:[['mwinc','Sailing, windsurf, SUP, kayak, tennis',0,'Included with expert tuition',1],['mwboat','Boat day to Lefkada or Meganisi',240,'Extra cost',1],['mwbike','Guided mountain bike ride',0,'Included',0],['mwdive','Scuba try-dive',360,'Extra cost, check minimum ages',0]],
+ alts:[['Mark Warner Lemnos',520,'Quieter northern Aegean island; same included sailing and windsurfing'],['Mark Warner Kamari, Rhodes',560,'Easy flight from Athens; sailing, windsurfing, tennis, padel'],['Mark Warner Aeolian Village, Lesvos',520,'Windy Eressos beach, great for windsurf and wing foil']]};
+PX.london={ev:[['mwinc','Sailing, windsurf, SUP, kayak, tennis and padel',0,'Included with expert tuition',1],['lindos','Lindos day trip',120,'Bus or taxi, acropolis entry',1],['rhodes','Rhodes Old Town day',120,'Bus or taxi',0],['ldive','Scuba try-dive',360,'Extra cost',0]],
+ alts:[['Mark Warner Lemnos package',0,'Quieter island, same included coaching; fly on to Athens in 1h'],['Mark Warner Aeolian Village, Lesvos',0,'Windy Eressos beach, great for windsurf and wing foil'],['Jet2 or TUI package to Rhodes or Kos',0,'Often cheaper hotels, but water sports cost extra']]};
+PX.greg={ev:[['cminc','Sailing, windsurf and other included water sports',0,'Included; ask what runs that week',1],['cmspa','Spa treatments',200,'Extra cost',0],['cmboat','Boat trip around northern Evia',200,'Extra cost',0]],
+ alts:[['Neilson beach clubs',450,'Activity resorts in Greece with included dinghy sailing and windsurfing'],['Ikos resorts (Corfu, Kos)',900,'Luxury all-inclusive; some non-motorised water sports included']]};
+let VAR=store.get('eu27-var',{});
+let FP=store.get('eu27-fp','A');
+const FPD={
+ A:{t:'Plan A: Qantas out, Doha home',s:'Emirates to Naples on Qantas points. Paid Qatar fare Athens to Doha, 2-night Doha stopover, Velocity points home.',
+  q:{t:'Outbound: Qantas points to Naples',seat:69900,p:'<p><b>First choice:</b> Emirates Sydney to Dubai, then flydubai Dubai to Naples (daily). Ask Qantas whether they can add the flydubai leg to an Emirates Classic Reward.</p><p><b>Fallback:</b> Emirates to Rome on points, then the train to Naples, about 1h10. Same arrival day.</p>',n:'Emirates economy from the east coast through Dubai to Europe is 69,900 points one way since 31 March 2026. Taxes and carrier charges about A$350 to A$550 each.'},
+  v:{t:'Home: Velocity points from Doha',seat:56000,p:'<p>Doha to Sydney on Virgin Australia flights operated by Qatar Airways. Pay cash for Athens to Doha (about A$400 to A$500 each), which also unlocks Qatar’s stopover hotel deal.</p>',n:'56,000 was the Sydney to Doha economy price when these flights launched. Check the current figure when you search.'}},
+ B:{t:'Plan B: Velocity out, Dubai home',s:'Velocity points to Doha, paid Qatar fare to Rome, train to Naples. Paid Emirates fare Athens to Dubai, 2-night Dubai stopover, Qantas points home.',
+  q:{t:'Home: Qantas points from Dubai',seat:53100,p:'<p>Emirates Dubai to Sydney on a Qantas Classic Reward. Pay cash for Emirates Athens to Dubai (about A$450 to A$550 each); booking the two separately is fine because you are stopping in Dubai anyway.</p>',n:'Emirates economy Dubai to Sydney is 53,100 points one way plus about A$343 in taxes and charges, so four seats fit your balance.'},
+  v:{t:'Outbound: Velocity points to Doha',seat:56000,p:'<p>Sydney to Doha on Virgin Australia flights operated by Qatar Airways, then a paid Qatar fare to Rome (about A$400 to A$500 each) and the train to Naples, about 1h10.</p>',n:'Going all the way to Europe on Velocity costs about 80,000 points each, which is why only the Sydney to Doha leg goes on points.'}}
+};
+const DUBAI={n:'Dubai',how:'Fly Athens to Dubai',pk:'dubai',rate:240,food:40,
+ go:['Emirates Athens to Dubai, evening departure, about 5h, landing around midnight'],
+ stay:['Family room or apartment in Dubai Marina or Downtown, about A$350 to A$450 a night'],
+ days:[['To Dubai',['Late arrival, straight to bed']],['Desert and skyline',['Burj Khalifa At the Top early, Dubai Mall aquarium','Afternoon desert safari with dinner']]],
+ extra:['Aquaventure Waterpark at Atlantis','Old Dubai: creek, souks and an abra ride']};
+const eff=s=>{let o=s;
+ if(s.vars){const v=s.vars.find(x=>x.key===(VAR[s.id]||'naxos'))||s.vars[0];if(v.n)o=Object.assign({},s,v);o=Object.assign({},o,{pk:v.key==='naxos'?s.id:v.key,vk:v.key})}
+ if(s.id==='naxos'&&o.vk==='london'&&N.zell>0)o=Object.assign({},o,{how:'Fly Munich to London, package to Rhodes',go:['Train to Munich Airport, then fly to London, about 2h','One night near Gatwick',o.go[2]]});
+ if(s.id==='athens'&&(VAR.naxos||'naxos')==='london')return Object.assign({},o,{how:'Fly Rhodes to Athens',go:['Aegean, Olympic Air or Sky Express Rhodes to Athens, about 1h, several a day','Or the Blue Star overnight ferry Rhodes to Piraeus, about 13 to 16 hours, with a cabin']});
+ if(s.id==='athens'&&!(N.zell>0))o=Object.assign({},o,{how:'Fly Palma to Athens direct',go:['Aegean Palma to Athens direct, about 2h45, a few flights a week; easyJet and Volotea also fly it on some days','On days with no direct flight, one stop via Barcelona or Rome','Arrive the same afternoon, so you gain a day for Athens or Naxos']});
+ if(s.id==='doha'){const isl=eff(S.find(x=>x.id==='naxos'));if(FP==='B')o=Object.assign({},o,DUBAI,{go:[isl.out,DUBAI.go[0]],how:isl.outHow.replace('Doha','Dubai')});else o=Object.assign({},o,{how:isl.outHow,go:[isl.out,o.go[1]]})}
+ if(s.id==='naples'&&FP==='B')o=Object.assign({},o,{how:'Fly to Doha, then Rome, train to Naples',go:['Virgin Australia (operated by Qatar) Sydney to Doha on Velocity points, overnight','Qatar Airways Doha to Rome, morning flight, about 6h','Frecciarossa Fiumicino or Roma Termini to Naples, about 1h10 to 2h (FrecciaFAMILY)']});
+ return o};
+const REG={naples:'it',amalfi:'it',rome:'it',pisa:'it',nice:'fr',alaro:'ma',zell:'at',athens:'gr',naxos:'gr',doha:'gulf'};
+const REGN={it:'Italy',fr:'France and Monaco',ma:'Majorca',at:'Austria',gr:'Greece',gulf:'Doha or Dubai'};
+const MP0={it:{B:[35,12],L:[70,25],D:[120,40]},fr:{B:[45,15],L:[90,30],D:[150,45]},ma:{B:[35,10],L:[80,20],D:[140,30]},at:{B:[50,15],L:[80,25],D:[140,45]},gr:{B:[30,10],L:[60,20],D:[100,35]},gulf:{B:[50,15],L:[90,30],D:[160,45]}};
+let MP=JSON.parse(JSON.stringify(MP0));{const st=store.get('eu27-mp',null);if(st)for(const r in st)for(const m in st[r])if(MP[r]&&MP[r][m])MP[r][m]=st[r][m]}
+let ML=store.get('eu27-ml',{});
+const MEALS=[['B','Breakfast'],['L','Lunch'],['D','Dinner']];
+const mealInc=(s,i,m)=>{const pk=s.pk||s.id;if(pk==='greg')return true;if((pk==='paleros'||pk==='london')&&(m==='B'||m==='D'))return !(pk==='london'&&i===0);return false};
+const mealDef=(s,i,m)=>{if(s.id==='alaro')return m==='L'?'o':m==='D'?((i===2||i===4)?'o':'s'):'s';return m==='B'?(i%3===0?'o':'s'):m==='L'?(i%3===1?'o':'s'):(i%3!==2?'o':'s')};
+const mealSt=(s,i,m)=>mealInc(s,i,m)?'inc':(ML[`${s.pk||s.id}:${i}:${m}`]||mealDef(s,i,m));
+const mealCost=(s,i,m)=>{const st=mealSt(s,i,m);if(st==='inc')return 0;return +MP[REG[s.id]][m][st==='o'?0:1]||0};
+const dayMeals=(s,i)=>MEALS.reduce((a,[m])=>a+mealCost(s,i,m),0);
+const mealsBlock=(s,i)=>`<div class="blk meals" data-mb="${s.id}:${i}"><h4>Meals today · ${'€'+Math.round(dayMeals(s,i))}</h4>${MEALS.map(([m,n])=>{const st=mealSt(s,i,m),k=`${s.pk||s.id}:${i}:${m}`;return `<div class="mrow"><span>${n}</span>${st==='inc'?'<span class="minc">Included</span>':`<span class="tg"><button type="button" data-meal="${k}" data-v="o" aria-pressed="${st==='o'}">Out €${MP[REG[s.id]][m][0]}</button><button type="button" data-meal="${k}" data-v="s" aria-pressed="${st==='s'}">Self-cater €${MP[REG[s.id]][m][1]}</button></span>`}</div>`}).join('')}</div>`;
+const stopMeals=(s,n)=>{let c=0,o={B:0,L:0,D:0},inc=0;for(let i=0;i<n;i++)MEALS.forEach(([m])=>{const st=mealSt(s,i,m);if(st==='o')o[m]++;if(st==='inc')inc++;c+=mealCost(s,i,m)});return{c,o,inc}};
+const ES=()=>{const a=S.map(eff);if((VAR.naxos||'naxos')==='london'){const i=a.findIndex(x=>x.id==='athens'),j=a.findIndex(x=>x.id==='naxos');const t=a[i];a[i]=a[j];a[j]=t}return a};
+let EV=store.get('eu27-ev',{}),EVC=store.get('eu27-evc',{}),AB=new Set(store.get('eu27-ab',[])),PREV=store.get('eu27-prev',{});
+const evOn=(sid,e)=>EV[sid+':'+e[0]]!==undefined?EV[sid+':'+e[0]]:!!e[4];
+const evCost=(sid,e)=>EVC[sid+':'+e[0]]!==undefined?EVC[sid+':'+e[0]]:e[2];
+const eur=n=>'€'+Math.round(n).toLocaleString('en-AU');
+const picks=(s,l)=>{const pk=s.pk||s.id,px=PX[pk];if(!px)return'';
+ const on=px.ev.filter(e=>evOn(pk,e)),c=on.reduce((a,e)=>a+(+evCost(pk,e)||0),0);
+ const row=e=>`<label class="pk"><input type="checkbox" data-ev="${pk}:${e[0]}"${evOn(pk,e)?' checked':''}><span>${esc(e[1])}${e[4]?'':'<span class="tag">Alternative</span>'}<small>${esc(e[3])}</small></span><span class="c">${e[2]?eur(evCost(pk,e)):'Free'}</span></label>`;
+ const cur=+R[s.id]||0,nn=l.nights||0;
+ const CURN={london:'Mark Warner Kamari Beach, Rhodes (package)',naples:'Naples centre hotel, e.g. Palazzo Caracciolo',amalfi:'Praiano hotel or apartment',rome:'Two-bedroom apartment, Monti or Trastevere',pisa:'Pisa hotel near the station',nice:'Nice apartment near the Old Town',alaro:'Staying with family, no cost',zell:'Summer Card partner hotel, Zell am See',athens:'Plaka or Koukaki hotel with rooftop pool',naxos:'Villa near Agios Prokopios (your share)',paleros:'Mark Warner Paleros, half board',greg:'Club Med Gregolimano, all-inclusive',doha:'Qatar stopover package hotel',dubai:'Dubai Marina or Downtown hotel'};
+ const diff=v=>{const d=v-cur;if(!d)return'Same as current';const s=d>0?'+':'−';return `${s}${eur(Math.abs(d))} a night${nn?` · ${s}${eur(Math.abs(d)*nn)} for ${nn} night${nn>1?'s':''}`:''}`};
+ const curRow=`<div class="pk cur"><span class="cdot" aria-hidden="true">✓</span><span><b>In your plan:</b> ${esc(CURN[pk]||s.n)}<small>${pk==='london'?'Package price is in the Budget under Accommodation':`${nn} night${nn===1?'':'s'} · ${eur(cur*nn)} total. Change the rate in the Budget`}</small></span><span class="c">${pk==='london'?'Package':eur(cur)+'/night'}</span></div>`;
+ const alt=(a,i)=>`<label class="pk"><input type="checkbox" data-ab="${pk}:${i}"${AB.has(pk+':'+i)?' checked':''}><span>${esc(a[0])}<small>${esc(a[2])}</small>${a[1]?`<small class="${a[1]>cur?'up':a[1]<cur?'dn':''}">${diff(a[1])}</small>`:''}</span><span class="c">${a[1]?eur(a[1])+'/night':'Package'}</span></label>`;
+ return `<details class="picks" open><summary>Things to do and alternatives <span>${on.length} ticked · ${eur(c)}</span></summary><div class="pin"><div><h4>Suggested</h4>${px.ev.filter(e=>e[4]).map(row).join('')}<h4>Alternatives to swap in</h4>${px.ev.filter(e=>!e[4]).map(row).join('')}</div><div><h4>Where you'd stay</h4>${curRow}${px.alts.map(alt).join('')}<p class="muted">Ticking an alternative adds it to your shortlist on the Overview. Resort prices include meals, so compare them with your food budget too. Ticked activities flow into the Budget.</p></div></div></details>`;
+};
+const incBox=(id,n)=>`<label class="inc"><input type="checkbox" data-inc="${id}"${n?' checked':''}> Include</label>`;
+const renderShort=()=>{const out=[];ES().forEach(s=>{const pk=s.pk||s.id;(PX[pk]?.alts||[]).forEach((a,i)=>{if(AB.has(pk+':'+i))out.push(`<div class="card"><p class="muted">Instead of ${esc(s.n)}</p><h3>${esc(a[0])}</h3><p>${esc(a[2])}</p><p class="muted">About ${eur(a[1])} a night vs ${eur(R[s.id])} in the plan</p></div>`)})});
+ $('#shortlist').innerHTML=out.join('')||'<div class="card"><p class="muted">Nothing shortlisted yet.</p></div>'};
+
+const stepper=(id,n)=>`<span class="step"><button type="button" data-id="${id}" data-d="-1" aria-label="One less night"${n<=0?' disabled':''}>−</button><output>${n}</output><button type="button" data-id="${id}" data-d="1" aria-label="One more night">+</button></span>`;
+
+const renderRoute=p=>{
+ $('#routeRows').innerHTML=`<tr><td class="nw">${fd(p.dep)}</td><td class="nw">${fd(add(p.dep,1))}</td><td><b>Sydney</b></td><td></td><td>Overnight flights</td></tr>`+
+ p.legs.map(l=>`<tr class="${l.nights?'':'skip'}"><td class="nw">${l.nights?fd(l.from):'Skipped'}</td><td class="nw">${l.nights?fd(l.to):''}</td><td>${incBox(l.s.id,l.nights)} <b>${l.s.n}</b>${l.s.opt?' <span class="muted">(optional)</span>':''}</td><td>${stepper(l.s.id,l.nights)}</td><td>${l.s.how}</td></tr>`).join('')+
+ `<tr><td class="nw">${fd(p.homeDep)}</td><td class="nw">${fd(p.homeArr)}</td><td><b>Home to Sydney</b></td><td></td><td>Overnight flight, arrive ${fd(p.homeArr)}</td></tr>`;
+ const days=Math.round((p.homeArr-p.dep)/864e5)+1;
+ $('#facts').innerHTML=[`${fd(p.dep)} to ${fd(p.homeArr)} ${p.homeArr.getFullYear()}`,`${days} days`,`${p.nights} nights on the ground`,'2 adults, 16 and 14'].map(t=>`<span>${t}</span>`).join('');
+};
+
+const L=a=>`<ul>${a.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`;
+const card=(date,place,title,go,stay,todo,free,open,meals)=>`<details class="day${free?' free':''}"${open?' open':''}><summary><span class="dt">${fd(date).split(' ')[0]}<small>${fd(date).split(' ').slice(1).join(' ')}</small></span><span><span class="pl">${esc(place)}</span><br><span class="ti">${esc(title)}</span></span><span class="chev" aria-hidden="true">›</span></summary><div class="body">${go?`<div class="blk"><h4>Getting there</h4>${L(go)}</div>`:''}<div class="blk"><h4>Stay</h4>${L(stay)}</div><div class="blk"><h4>Do</h4>${L(todo)}</div>${meals||''}</div></details>`;
+const renderChips=p=>{$('#locChips').innerHTML=p.legs.map(l=>`<button type="button" data-jump="${l.s.id}" class="${l.nights?'':'off'}">${esc(l.s.n)}${l.nights?` · ${l.nights}`:''}</button>`).join('')+'<button type="button" data-jump="home">Home</button>'};
+const vselect=s=>s.vars?`<div class="vsel" role="group" aria-label="Choose your Greek stay">${s.vars.map(v=>`<button type="button" data-var="${v.key}" aria-pressed="${(VAR[s.id]||'naxos')===v.key}">${esc(v.label)}<small>${esc(v.sub)}</small></button>`).join('')}</div>`:'';
+const renderDays=p=>{renderChips(p);
+ let h=card(p.dep,'Sydney','Depart for Europe',FP==='B'?['Virgin Australia (operated by Qatar) Sydney to Doha on Velocity points, evening departure','Connect to Qatar Airways for Rome']:['Emirates Sydney to Dubai on Qantas points, evening departure','Connect to flydubai for Naples'],['On the plane'],['Pack swimmers and a light jacket in carry-on'],0,0);
+ let first=true;
+ p.legs.forEach(l=>{
+  const s=l.s;
+  h+=`<div class="base" id="b-${s.id}"><div><h3>${s.n}</h3><div class="rng">${l.nights?`${fd(l.from)} to ${fd(l.to)}`:'Skipped'}</div></div><div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">${incBox(s.id,l.nights)}${stepper(s.id,l.nights)}</div></div>`;
+  h+=vselect(s);
+  if(l.nights)h+=`<div class="mset"><span>Meals here:</span><button type="button" data-mset="${s.id}" data-v="def">Usual mix</button><button type="button" data-mset="${s.id}" data-v="o">Eat out every meal</button><button type="button" data-mset="${s.id}" data-v="s">Self-cater every meal</button></div>`;
+  if(s.id==='zell')h+=`<div class="skipbtn"><button type="button" class="btn${l.nights?'':' ghost'}" data-zell="1">${l.nights?'Skip Zell am See, fly Majorca to Athens direct':'Add Zell am See back in'}</button></div>`;
+  if(l.nights)h+=picks(s,l);
+  if(!l.nights){h+=`<p class="skipnote">${s.id==='zell'?'Flying direct from Palma to Athens instead (Aegean, about 2h45). Consider adding these nights to Majorca or your Greek stay.':s.id==='doha'?(FP==='B'?'Fly Athens to Sydney through Dubai without stopping.':'Fly Athens to Sydney through Doha without stopping.'):'Not visiting this stop.'}</p>`;return}
+  for(let i=0;i<l.nights;i++){
+   const d=add(l.from,i),def=s.days[i];
+   if(def) h+=card(d,`${s.n} · night ${i+1} of ${l.nights}`,def[0],i===0?s.go:null,i===0?s.stay:[s.n],def[1],0,first&&i===0,mealsBlock(s,i));
+   else h+=card(d,`${s.n} · night ${i+1} of ${l.nights}`,'Free day',null,[s.n],[s.extra[(i-s.days.length)%s.extra.length],'Or just slow down: pool, beach, long lunch'],1,0,mealsBlock(s,i));
+   first=false;
+  }
+ });
+ h+=`<div class="base" id="b-home"><div><h3>Home</h3><div class="rng">${fd(p.homeDep)} to ${fd(p.homeArr)}</div></div></div>`;
+ const hub=FP==='B'?'Dubai':'Doha';h+=card(p.homeDep,N.doha?hub+' to Sydney':'Athens to Sydney','Fly home',[N.doha?(FP==='B'?'Emirates Dubai to Sydney on Qantas points, about 13h50':'Virgin Australia flight operated by Qatar, about 14h'):(FP==='B'?'Emirates Athens to Dubai, connect to Emirates to Sydney':'Qatar Athens to Doha, connect to Virgin Australia to Sydney'),`Arrive Sydney ${fd(p.homeArr)}`],['On the plane'],['Late check-out or the lounge before the long leg'],0,0);
+ $('#days').innerHTML=h;
+};
+
+/* ---------- map ---------- */
+const svg=$('#map');
+const drawMap=()=>{
+ const W=svg.clientWidth,H=svg.clientHeight;if(!W||!H)return;
+ const pad=W<520?14:28,fs=W<520?11:13;
+ const x=lon=>Math.min(pad+(lon-1.5)/(28.5-1.5)*(W-2*pad),W-pad),y=lat=>pad+(48-lat)/(48-36.6)*(H-2*pad);
+ const on=ES().filter(s=>N[s.id]>0);
+ const path=on.map((s,i)=>(i?'L':'M')+x(s.lon).toFixed(1)+' '+y(s.lat).toFixed(1)).join(' ');
+ let g=`<defs><pattern id="wv" width="26" height="12" patternUnits="userSpaceOnUse"><path d="M0 8 Q6.5 3 13 8 T26 8" fill="none" stroke="#ffffff" stroke-opacity=".07"/></pattern></defs><rect width="${W}" height="${H}" rx="16" fill="#0a3a55"/><rect width="${W}" height="${H}" rx="16" fill="url(#wv)"/><path d="${path}" fill="none" stroke="#f4c542" stroke-width="3" stroke-dasharray="2 7" stroke-linecap="round"/>`;
+ ES().forEach(s=>{const px=x(s.lon),py=y(s.lat),act=N[s.id]>0;
+  g+=`<circle cx="${px}" cy="${py}" r="${s.off?5:7}" fill="${act?'#f4c542':'#0a3a55'}" stroke="#f4c542" stroke-width="2.5" opacity="${act?1:.5}"/>`;
+  g+=`<text x="${px+s.dx}" y="${py+s.dy}" text-anchor="${s.a}" font-size="${fs}" font-weight="700" fill="#ffffff" opacity="${act?1:.5}" paint-order="stroke" stroke="#0a3a55" stroke-width="4">${esc(s.n)}${act?` · ${N[s.id]}`:''}${s.off?' →':''}</text>`;
+ });
+ svg.setAttribute('viewBox',`0 0 ${W} ${H}`);svg.innerHTML=g;
+};
+const mapRO=new ResizeObserver(drawMap);mapRO.observe(svg);
+
+/* ---------- budget ---------- */
+/* [section, label, amount, currency, condition, location] */
+const F0=[
+ ['Long-haul flights','Sydney to Naples reward taxes, 4 × ~A$450',1800,'A','fa','air'],['Long-haul flights','Athens to Doha paid fares, 4 × ~A$450',1800,'A','fa','air'],['Long-haul flights','Doha to Sydney reward taxes, 4 × ~A$250',1000,'A','fa','air'],
+ ['Transport in Europe','Naples airport taxi to hotel',35,'E','fa','naples'],['Transport in Europe','Naples to Praiano transfer',175,'E','','amalfi'],['Transport in Europe','Ferry to Salerno, train to Rome',170,'E','','rome'],['Transport in Europe','Rome to Pisa train',150,'E','','pisa'],['Transport in Europe','Pisa to Nice trains',180,'E','','nice'],['Transport in Europe','Nice to Monaco return train',40,'E','','nice'],['Transport in Europe','Nice to Palma flights with bags',440,'E','','alaro'],['Transport in Europe','Majorca airport taxis and a share of fuel',120,'E','','alaro'],['Transport in Europe','Palma to Salzburg flights',600,'E','z','zell'],['Transport in Europe','Salzburg to Zell, Zell to Munich trains',300,'E','z','zell'],['Transport in Europe','Munich to Athens flights',680,'E','z&!ld','athens'],['Transport in Europe','Palma to Athens direct flights (no Zell)',560,'E','nz&!ld','athens'],['Transport in Europe','Athens metro, taxis, transfers',120,'E','','athens'],['Transport in Europe','Piraeus to Naxos ferry',240,'E','nx','naxos'],['Transport in Europe','Naxos car hire',260,'E','nx','naxos'],['Transport in Europe','Naxos to Athens flight',440,'E','nx','naxos'],['Transport in Europe','Athens to Preveza return flights',720,'E','pl','naxos'],['Transport in Europe','Paleros resort transfers',120,'E','pl','naxos'],['Transport in Europe','Car hire and ferry to Evia and back',350,'E','gr','naxos'],
+ ['Other','Travel insurance, family, 1 month',900,'A','','all'],['Other','eSIMs and data',150,'A','','all'],['Other','Souvenirs, laundry, buffer',1000,'E','','all'],
+ ['Long-haul flights','Sydney to Doha reward taxes, 4 × ~A$250',1000,'A','fb','air'],['Long-haul flights','Doha to Rome paid fares, 4 × ~A$450',1800,'A','fb','air'],['Transport in Europe','Rome to Naples train',120,'E','fb','naples'],['Long-haul flights','Athens to Dubai paid fares, 4 × ~A$500',2000,'A','fb','air'],['Long-haul flights','Dubai to Sydney reward taxes, 4 × ~A$343',1372,'A','fb','air'],
+ ['Transport in Europe','Palma to London Gatwick flights with bags',360,'E','ld&nz','naxos'],['Transport in Europe','Munich to London flights',480,'E','ld&z','naxos'],['Accommodation','Night at a Gatwick airport hotel',300,'A','ld','naxos'],['Accommodation','Mark Warner package for four: 7 nights half board, flights from Gatwick, transfers, activities (about £4,200)',8400,'A','ld','naxos'],['Transport in Europe','Rhodes to Athens flights',360,'E','ld','athens']
+];
+const CATS=['Accommodation','Food and daily','Long-haul flights','Points top-ups','Transport in Europe','Activities','Other'];
+let PTR=Object.assign({q:3.1,v:3.05},store.get('eu27-ptr',{}));
+const shortBy=k=>{const b=document.getElementById(k+'Bal'),s=document.getElementById(k+'Seat');if(!b||!s)return 0;return Math.max(0,(+s.value||0)*4-(+b.value||0))};
+const LOCS=()=>[...ES().map(s=>({id:s.id,n:s.n})),{id:'air',n:'Flights to and from Australia'},{id:'all',n:'Whole trip'}];
+let F=store.get('eu27-f4',null);if(!F||F.length>F0.length)F=F0.map(r=>r[2]);else F=F.concat(F0.slice(F.length).map(r=>r[2]));{const mi=F0.findIndex(r=>r[1].startsWith('Majorca airport taxis'));if(+F[mi]===380)F[mi]=120}if(F[0]==2200)F[0]=1800;
+let R=Object.assign(Object.fromEntries(S.map(s=>[s.id,s.rate])),store.get('eu27-r2',{}));
+let FD=Object.assign(Object.fromEntries(ES().map(s=>[s.id,s.food])),store.get('eu27-fd3',{}));if(+R.alaro===150)R.alaro=0;
+let view=store.get('eu27-bv','cat'),openG=new Set(store.get('eu27-bo',[]));
+$('#fx').value=store.get('eu27-fx',1.65);
+const aud=n=>'$'+Math.round(n).toLocaleString('en-AU');
+const vk=()=>VAR.naxos||'naxos';
+const c1=f=>f==='ld'?vk()==='london':f==='fa'?FP==='A':f==='fb'?FP==='B':f==='nx'?vk()==='naxos':f==='pl'?vk()==='paleros':f==='gr'?vk()==='greg':f==='z'?N.zell>0:f==='nz'?!N.zell:f==='d'?N.doha>0:f==='p'?N.pisa>0:true;
+const cond=f=>!f||f.split('&').every(x=>x[0]==='!'?!c1(x.slice(1)):c1(x));
+const items=()=>{
+ const out=[];
+ ES().forEach(s=>{const n=N[s.id]||0;
+  out.push({key:'R-'+s.id,k:'R',id:s.id,cat:'Accommodation',loc:s.id,label:(view==='cat'?s.n:'Accommodation'),unit:'a night',cur:'E',val:R[s.id],mult:n,on:n>0});
+  const sm=stopMeals(s,n);out.push({key:'ML-'+s.id,k:'ML',ro:1,id:s.id,cat:'Food and daily',loc:s.id,label:(view==='cat'?s.n+': meals':'Meals'),cur:'E',val:sm.c,mult:1,on:n>0,sumText:n?`Out: ${sm.o.B} breakfast${sm.o.B===1?'':'s'}, ${sm.o.L} lunch${sm.o.L===1?'':'es'}, ${sm.o.D} dinner${sm.o.D===1?'':'s'}. The rest self-catered${sm.inc?`, ${sm.inc} included`:''}. Change in the Itinerary`:'Skipped'});
+  out.push({key:'FD-'+s.id,k:'FD',id:s.id,cat:'Food and daily',loc:s.id,label:(view==='cat'?s.n+': snacks, drinks, extras':'Snacks, drinks and extras'),unit:'a day',cur:'E',val:FD[s.id],mult:n,on:n>0});
+ });
+ ES().forEach(s=>{const pk=s.pk||s.id;(PX[pk]?.ev||[]).forEach(e=>{if(evOn(pk,e))out.push({key:'EV-'+pk+'-'+e[0],k:'EV',id:pk+':'+e[0],cat:'Activities',loc:s.id,label:(view==='cat'?s.n+': ':'')+e[1],cur:'E',val:evCost(pk,e),mult:1,on:(N[s.id]||0)>0})})});
+ [['q','Buy Qantas points to cover the shortfall'],['v','Buy Velocity points to cover the shortfall']].forEach(([k,lab])=>{const sh=shortBy(k);out.push({key:'PT-'+k,k:'PT',id:k,cat:'Points top-ups',loc:'air',label:lab,cur:'A',unit:'cents a point',val:PTR[k],mult:sh/100,on:sh>0,sumText:sh>0?`${sh.toLocaleString('en-AU')} points short at ${PTR[k]}c each`:'Not needed: you have enough'})});
+ F0.forEach((r,i)=>out.push({key:'F-'+i,k:'F',i,cat:r[0],loc:r[5],label:r[1],cur:r[3],val:F[i],mult:1,on:cond(r[4])}));
+ return out;
+};
+const groups=()=>view==='cat'?CATS.map(c=>({id:'c-'+c,n:c,f:it=>it.cat===c})):LOCS().map(l=>({id:'l-'+l.id,n:l.n,loc:l.id,f:it=>it.loc===l.id}));
+const mpPanel=()=>`<details class="grp mp" style="padding:0 16px 12px"><summary style="padding:14px 0;cursor:pointer;font-weight:700;min-height:44px">Meal prices for four, EUR</summary><div class="scroll"><table><thead><tr><th>Region</th>${MEALS.map(([m,n])=>`<th>${n} out</th><th>${n} self</th>`).join('')}</tr></thead><tbody>${Object.keys(MP).map(r=>`<tr><td>${REGN[r]}</td>${MEALS.map(([m])=>[0,1].map(j=>`<td><input type="number" inputmode="decimal" aria-label="${REGN[r]} ${m} ${j?'self-catered':'out'}" data-mp="${r}:${m}:${j}" value="${MP[r][m][j]}"></td>`).join('')).join('')}</tr>`).join('')}</tbody></table></div><p class="muted">Rough 2026 costs for the four of you. Majorca self-catering is a contribution to the family's groceries.</p></details>`;
+const drawLines=()=>{
+ document.querySelectorAll('.seg button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===view));
+ const its=items();
+ $('#lines').innerHTML=groups().map(g=>{
+  const list=its.filter(g.f);if(!list.length)return'';
+  return `<div class="grp" id="g-${g.id.replace(/\W/g,'_')}" data-g="${esc(g.id)}" data-open="${openG.has(g.id)?1:0}"><button type="button" aria-expanded="${openG.has(g.id)}"><span class="gn">${esc(g.n)}</span><span class="gs"></span><span class="gt"></span><span class="gc" aria-hidden="true">›</span><span class="tr"><i></i></span></button><div class="items">${list.map(it=>{
+   const inp=it.ro?'':`<input class="amt" aria-label="${esc(it.label)} amount" data-k="${it.k}" ${it.k==='F'?`data-i="${it.i}"`:`data-id="${it.id}"`} type="number" inputmode="decimal" step="0.01" value="${esc(it.val)}">`;
+   return `<div class="li" data-key="${it.key}"><span class="lab">${esc(it.label)}<span class="sum"></span></span><span class="lt"></span><span class="ed" style="grid-column:1/3"><span class="cur">${it.ro?'From your meal plan':(it.cur==='E'?'EUR':'AUD')+(it.unit?' '+it.unit:'')}</span>${inp}</span></div>`}).join('')}</div></div>`}).join('')+mpPanel();
+ calc();
+};
+const calc=()=>{
+ const fx=parseFloat($('#fx').value)||1.65,its=items();let tot=0;const gt={};
+ its.forEach(it=>{const v=it.on?(parseFloat(it.val)||0)*it.mult*(it.cur==='E'?fx:1):0;it.tot=v;tot+=v;
+  document.querySelectorAll(`[data-key="${it.key}"]`).forEach(row=>{row.classList.toggle('off',!it.on);row.querySelector('.lt').textContent=it.on?aud(v):(it.k==='PT'?'$0':'Skipped');row.querySelector('.sum').textContent=it.sumText!==undefined?it.sumText:it.unit?(it.mult?`× ${it.mult} ${it.unit==='a night'?'night':'day'}${it.mult>1?'s':''}`:'Skipped'):''})});
+ const gs=groups();gs.forEach(g=>{gt[g.id]=its.filter(g.f).reduce((a,it)=>a+it.tot,0)});
+ const mx=Math.max(1,...Object.values(gt));
+ gs.forEach(g=>{const el=document.querySelector(`.grp[data-g="${CSS.escape(g.id)}"]`);if(!el)return;const v=gt[g.id],live=its.filter(g.f).filter(i=>i.on).length;
+  el.querySelector('.gt').textContent=aud(v);el.querySelector('.tr i').style.width=(v/mx*100).toFixed(1)+'%';
+  el.classList.toggle('skip',!v&&!!g.loc&&N[g.loc]===0);
+  let sub=`${live} item${live===1?'':'s'} · ${(v/tot*100||0).toFixed(0)}% of trip`;
+  if(g.loc&&N[g.loc]!==undefined){const l=plan().legs.find(x=>x.s.id===g.loc);sub=l.nights?`${fd(l.from)} to ${fd(l.to)} · ${l.nights} night${l.nights>1?'s':''} · ${aud(v/l.nights)} a night all-in`:'Skipped'}
+  el.querySelector('.gs').textContent=sub});
+ const p=plan(),days=Math.round((p.homeArr-p.dep)/864e5)+1;
+ $('#tot').textContent=aud(tot);
+ {const sb=$('#sbTot'),dl=$('#sbDl'),prev=window._prevTot;sb.textContent=aud(tot);$('#sbPP').textContent=`${aud(tot/4)} each`;
+  if(prev!==undefined&&Math.round(tot)!==Math.round(prev)){const d=tot-prev;dl.textContent=(d>0?'+':'−')+aud(Math.abs(d));dl.className='dl show '+(d>0?'up':'dn');clearTimeout(window._dlT);window._dlT=setTimeout(()=>dl.classList.remove('show'),5000)}
+  window._prevTot=tot}$('#pp').textContent=`About ${aud(tot/4)} a person, ${aud(tot/days)} a day for the family over ${days} days`;
+ store.set('eu27-f4',F);store.set('eu27-r2',R);store.set('eu27-fd3',FD);store.set('eu27-fx',fx);
+};
+$('#lines').addEventListener('input',e=>{const t=e.target;if(t.dataset.mp){const [r,m,j]=t.dataset.mp.split(':');MP[r][m][+j]=+t.value||0;store.set('eu27-mp',MP);calc();clearTimeout(window._rd);window._rd=setTimeout(()=>renderDays(plan()),400);return}const k=t.dataset.k;if(k==='F')F[t.dataset.i]=t.value;else if(k==='R'){R[t.dataset.id]=t.value;clearTimeout(window._rd);window._rd=setTimeout(()=>{renderDays(plan());renderShort()},400)}else if(k==='FD')FD[t.dataset.id]=t.value;else if(k==='PT'){PTR[t.dataset.id]=t.value;store.set('eu27-ptr',PTR)}else if(k==='EV'){EVC[t.dataset.id]=t.value;store.set('eu27-evc',EVC)}else return;calc()});
+$('#lines').addEventListener('click',e=>{const b=e.target.closest('.grp>button');if(!b)return;const g=b.parentElement,id=g.dataset.g,o=!openG.has(id);o?openG.add(id):openG.delete(id);g.dataset.open=o?1:0;b.setAttribute('aria-expanded',o);store.set('eu27-bo',[...openG])});
+document.querySelector('.seg').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;view=b.dataset.v;store.set('eu27-bv',view);drawLines()});
+$('#openAll').addEventListener('click',()=>{groups().forEach(g=>openG.add(g.id));store.set('eu27-bo',[...openG]);drawLines()});
+$('#closeAll').addEventListener('click',()=>{openG.clear();store.set('eu27-bo',[]);drawLines()});
+$('#fx').addEventListener('input',()=>{calc();renderFlights(plan())});
+$('#reset').addEventListener('click',()=>{F=F0.map(r=>r[2]);ES().forEach(s=>{R[s.id]=s.rate;FD[s.id]=s.food});EVC={};store.set('eu27-evc',EVC);PTR={q:3.1,v:3.05};store.set('eu27-ptr',PTR);MP=JSON.parse(JSON.stringify(MP0));store.set('eu27-mp',MP);$('#fx').value=1.65;drawLines()});
+
+/* ---------- flights ---------- */
+/* option: [airline and flight, times, duration, price per person, currency A/E/P(points), note] */
+const FL={
+ out:{r:'Sydney to Naples',sub:'via Dubai',opts:[
+  ['Emirates EK413 + flydubai FZ1681','21:10 → 05:40 Dubai, 07:35 → 12:00 Naples (+1)','about 21h50 incl. 1h55 connection',69900,'P','Qantas Classic Reward plus about A$550 taxes each. The best option: lands in Naples at lunchtime. Confirm Qantas can ticket the flydubai leg'],
+  ['Emirates EK415, night in Dubai, then FZ1681','06:00 → 13:20 Dubai; next day 07:35 → 12:00 Naples','adds a day',69900,'P','Breaks the trip with a hotel night in Dubai; leave Sydney a day earlier'],
+  ['Emirates EK413 + Emirates to Rome, then train','21:10 → 05:40 Dubai, morning flight to Rome, Frecciarossa to Naples','about 25h',69900,'P','Fallback if the Naples leg cannot go on points; Rome to Naples is 1h10 by train'],
+  ['Qatar Airways QR909 + connection to Rome (cash)','20:45 → 04:35 Doha, morning flight to Rome','about 24h',1600,'A','Paid fare if reward seats run out; keeps your points for later']]},
+ ncepmi:{r:'Nice to Palma',sub:'into Majorca',opts:[
+  ['easyJet U2 7294','09:25 → 10:50','1h25',120,'E','Direct, but only a few days a week. Plan your Nice nights around the flight day'],
+  ['Iberia (direct, about weekly)','times vary','1h25',140,'E','Check which day it flies'],
+  ['Vueling via Barcelona','morning departures, afternoon arrival','about 4h',130,'E','Daily backup if the direct day does not suit'],
+  ['Overnight ferry Toulon or Marseille to Majorca (Corsica Ferries, seasonal)','evening → next morning','about 12h',150,'E','Fun alternative with a cabin; check the 2027 season']]},
+ pmiszg:{r:'Palma to Salzburg',sub:'into the Alps',opts:[
+  ['Eurowings direct','usually around midday, check 2027 days','2h05',160,'E','Seasonal and not daily'],
+  ['Eurowings, Lufthansa or Condor to Munich, then train','many daily, morning flights best','2h05 flight + 3h train',140,'E','Reliable backup; train Munich Airport to Zell am See']]},
+ mucath:{r:'Munich to Athens',sub:'after Zell am See',opts:[
+  ['Aegean A3','several daily, aim for a late-morning or afternoon flight after the 3h train','2h20',170,'E','Star Alliance, bag included in most fares'],
+  ['Lufthansa LH','several daily','2h20',190,'E','Alternative times'],
+  ['Austrian via Vienna from Salzburg','morning departures','about 4h',200,'E','Saves the train to Munich']]},
+ pmilgw:{r:'Palma to London Gatwick',sub:'for the package flight',opts:[
+  ['easyJet','several a day in season, check times','2h20',90,'E','Book a checked bag; aim to land by mid-afternoon'],
+  ['British Airways to Gatwick or Heathrow','daily','2h20',130,'E','Heathrow to Gatwick is about 1h15'],
+  ['Ryanair to Stansted','daily','2h20',70,'E','Cheapest, but Stansted to Gatwick is about 2h']]},
+ muclon:{r:'Munich to London',sub:'after Zell am See',opts:[
+  ['Lufthansa or British Airways to Heathrow','many a day','1h55',120,'E','Then about 1h15 to Gatwick'],
+  ['easyJet to Gatwick','some days','1h55',90,'E','Straight to Gatwick']]},
+ lgwrho:{r:'Gatwick to Rhodes',sub:'package flight',opts:[
+  ['Mark Warner flight, included in the package','usually early morning','about 3h45',0,'I','You skip the return half and fly on to Athens instead']]},
+ rhoath:{r:'Rhodes to Athens',sub:'after the package',opts:[
+  ['Aegean or Olympic Air','several a day','about 1h',90,'E','Easiest option'],
+  ['Sky Express','daily','about 1h',85,'E','Alternative times'],
+  ['Blue Star overnight ferry to Piraeus','evening → next morning','13h to 16h',90,'E','Cabin for four costs extra; a fun last night at sea']]},
+ pmiath:{r:'Palma to Athens',sub:'direct, skipping Zell',opts:[
+  ['Aegean A3705','check 2027 days, a few flights a week','2h45',140,'E','Direct. Plan your last Majorca day around it'],
+  ['easyJet or Volotea (some days)','varies','2h50',110,'E','Seasonal direct flights'],
+  ['Vueling via Barcelona, or ITA via Rome','daily','about 5h',150,'E','Backup on days with no direct flight']]},
+ athpvk:{r:'Athens to Preveza',sub:'to Mark Warner Paleros',opts:[
+  ['Sky Express','usually daily, check times','about 1h',90,'E','Then about 40 min to the resort'],
+  ['Olympic Air','some days','about 1h',100,'E','Alternative times'],
+  ['Drive from Athens','any time','about 4h30',60,'E','Hire car over the Rio–Antirrio bridge; scenic but long']]},
+ islath:{r:'Naxos to Athens',sub:'leaving the island',opts:[
+  ['Olympic Air or Sky Express','several daily, take a morning flight','45 min',110,'E','Connects easily to the afternoon Qatar flight'],
+  ['Blue Star ferry to Piraeus','morning, about 5h30','5h30',60,'E','Cheaper, but leaves little margin for an international flight the same day'],
+  ['Seajets fast ferry','morning','about 4h',85,'E','Faster ferry; check the weather']]},
+ pvkath:{r:'Preveza to Athens',sub:'leaving Paleros',opts:[
+  ['Sky Express','check times','about 1h',90,'E','Morning flight for the afternoon Qatar connection'],
+  ['Olympic Air','some days','about 1h',100,'E','Alternative times']]},
+ outB:{r:'Sydney to Rome',sub:'via Doha, then train to Naples',opts:[
+  ['Virgin Australia (operated by Qatar) QR909 + Qatar to Rome','20:45 → 04:35 Doha, morning flight → Rome early afternoon','about 23h incl. connection',56000,'P','Velocity reward to Doha plus about A$250 taxes each; the Doha to Rome leg is a paid Qatar fare, about A$450 each. Train to Naples the same afternoon'],
+  ['Velocity reward all the way to Rome','20:45 → 04:35 Doha, morning flight → Rome','about 23h',80000,'P','Simpler, one booking, but 320,000 points for four: more than you have'],
+  ['Qatar via Doha to Rome, paid fare','20:45 → 04:35 Doha, morning flight → Rome','about 23h',1600,'A','If reward seats run out for one or two of you']]},
+ athdxb:{r:'Athens to Dubai',sub:'start of the trip home',opts:[
+  ['Emirates (evening departure)','about 18:05 → around midnight','about 5h',500,'A','Paid fare. Emirates flies Athens to Dubai twice a day'],
+  ['Emirates (second daily flight)','check times','about 5h',500,'A','Alternative time'],
+  ['Aegean direct (from late 2026)','check times','about 5h',400,'A','New competitor on the route; may be cheaper']]},
+ dxbsyd:{r:'Dubai to Sydney',sub:'home',opts:[
+  ['Emirates EK412 (Qantas reward)','10:10 → early morning (+1)','13h55',53100,'P','Qantas Classic Reward plus about A$343 taxes each'],
+  ['Emirates EK414 (Qantas reward)','02:15 → late evening','13h50',53100,'P','Night departure; easy if you connect without stopping'],
+  ['Emirates evening flight (Qantas reward)','21:30 → evening (+1)','about 14h',53100,'P','A full last day in Dubai']]},
+ athdoh:{r:'Athens to Doha',sub:'start of the trip home',opts:[
+  ['Qatar Airways QR204','14:00 → 18:20','4h20',450,'A','Paid fare. Unlocks the Doha stopover hotel deal'],
+  ['Qatar Airways late-evening flight','late evening → early morning','4h20',450,'A','Gives you a full last day in Greece; land in Doha before breakfast'],
+  ['Emirates via Dubai instead','afternoon','4h30',480,'A','Only if you choose a Dubai stopover']]},
+ dohsyd:{r:'Doha to Sydney',sub:'home',opts:[
+  ['Qatar Airways QR908 (Virgin Australia reward)','20:40 → 18:50 (+1)','14h10',56000,'P','Velocity reward seat plus about A$250 taxes each'],
+  ['Qatar Airways QR906 to Melbourne or QR to Brisbane','evening','about 14h',56000,'P','If Sydney reward seats are gone; add a domestic hop'],
+  ['Pay cash on QR908','20:40 → 18:50 (+1)','14h10',1400,'A','Paid fare if needed for one or two of you']]}
+};
+const renderFP=()=>{
+ document.querySelectorAll('.fpsel').forEach(el=>{el.innerHTML=['A','B'].map(k=>`<button type="button" data-fp="${k}" aria-pressed="${FP===k}"><b>${FPD[k].t}</b>${FPD[k].s}<small>${k==='A'?'Qantas: 279,600 pts (short about 29,600). Velocity: 224,000 pts (short about 23,000). Doha hotel about A$300':'Qantas: 212,400 pts (37,600 spare). Velocity: 224,000 pts (short about 23,000). Dubai hotel about A$700 to A$900'}</small></button>`).join('')});
+ const d=FPD[FP];$('#qT').textContent=d.q.t;$('#qP').innerHTML=d.q.p;$('#qN').textContent=d.q.n;$('#vT').textContent=d.v.t;$('#vP').innerHTML=d.v.p;$('#vN').textContent=d.v.n;
+};
+const renderFlights=p=>{renderFP();
+ const L=Object.fromEntries(p.legs.map(l=>[l.s.id,l])),fx=parseFloat($('#fx').value)||1.65,vk=VAR.naxos||'naxos';
+ const legs=[[p.dep,FP==='B'?'outB':'out']];
+ if(N.alaro>0)legs.push([L.alaro.from,'ncepmi']);
+ if(vk==='london'){if(N.zell>0){legs.push([L.zell.from,'pmiszg']);legs.push([L.naxos.from,'muclon'])}else legs.push([L.naxos.from,'pmilgw']);legs.push([add(L.naxos.from,1),'lgwrho']);legs.push([L.athens.from,'rhoath'])}
+ else if(N.zell>0){legs.push([L.zell.from,'pmiszg']);legs.push([L.athens.from,'mucath'])}else legs.push([L.athens.from,'pmiath']);
+ if(vk==='paleros')legs.push([L.naxos.from,'athpvk']);
+ const leaveDay=N.doha>0?L.doha.from:p.homeDep;
+ if(vk==='naxos')legs.push([leaveDay,'islath']);else if(vk==='paleros')legs.push([leaveDay,'pvkath']);
+ if(FP==='B'){legs.push([leaveDay,'athdxb']);legs.push([p.homeDep,'dxbsyd'])}else{legs.push([leaveDay,'athdoh']);legs.push([p.homeDep,'dohsyd'])}
+ let cash=0,pts={P:0};
+ const price=o=>o[4]==='I'?'Included':o[4]==='P'?`${o[3].toLocaleString('en-AU')} pts`:o[4]==='E'?`€${o[3]}`:`A$${o[3].toLocaleString('en-AU')}`;
+ const fam=o=>o[4]==='I'?'in the package':o[4]==='P'?`${(o[3]*4).toLocaleString('en-AU')} pts for 4`:`${aud(o[3]*4*(o[4]==='E'?fx:1))} for 4`;
+ $('#flights').innerHTML=legs.map(([d,k])=>{const f=FL[k],b=f.opts[0];
+  if(b[4]==='I'){}else if(b[4]==='P')pts.P+=b[3]*4;else cash+=b[3]*4*(b[4]==='E'?fx:1);
+  const same=(k==='dohsyd'||k==='dxbsyd')&&!(N.doha>0)?' · connects same day':'';
+  return `<div class="fl"><div class="fh"><span class="dt">${fd(d).split(' ')[0]}<small>${fd(d).split(' ').slice(1).join(' ')}</small></span><span class="rt">${f.r}<small>${f.sub}${same}</small></span><span class="cost">${price(b)}<small>${fam(b)}</small></span></div>${f.opts.map((o,i)=>`<div class="opt${i?'':' best'}"><span><span class="al">${esc(o[0])}</span>${i?'':'<span class="badge">Suggested</span>'}<br><span class="tm">${esc(o[1])}</span> · ${esc(o[2])}</span><span class="pr">${price(o)}</span><span class="nt">${esc(o[5])}</span></div>`).join('')}</div>`}).join('');
+ $('#ftot').innerHTML=`<span>${legs.length} flights</span><span>${pts.P.toLocaleString('en-AU')} points</span><span>About ${aud(cash)} in paid fares for 4</span><span>Plus about ${FP==='B'?'A$2,400':'A$2,800'} taxes on the reward seats</span>`;
+};
+
+{const nav=document.querySelector('nav.tabs');const navRO=new ResizeObserver(()=>document.documentElement.style.setProperty('--navh',nav.offsetHeight+'px'));navRO.observe(nav)}
+/* ---------- render all ---------- */
+const renderAll=()=>{const p=plan();syncDates(p);renderFlights(p);renderRoute(p);renderDays(p);drawMap();drawLines();renderShort();store.set('eu27-n2',N);store.set('eu27-anc',ANC)};
+document.addEventListener('click',e=>{
+ const j=e.target.closest('[data-jump]');if(j){document.getElementById('b-'+j.dataset.jump)?.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});return}
+ const mb=e.target.closest('[data-meal]');if(mb){ML[mb.dataset.meal]=mb.dataset.v;store.set('eu27-ml',ML);const blk=mb.closest('.meals'),[sid,i]=blk.dataset.mb.split(':'),s=ES().find(x=>x.id===sid);blk.outerHTML=mealsBlock(s,+i);calc();return}
+ const msb=e.target.closest('[data-mset]');if(msb){const s=ES().find(x=>x.id===msb.dataset.mset),pk=s.pk||s.id;for(let i=0;i<(N[s.id]||0);i++)MEALS.forEach(([m])=>{const k=`${pk}:${i}:${m}`;if(msb.dataset.v==='def')delete ML[k];else ML[k]=msb.dataset.v});store.set('eu27-ml',ML);renderDays(plan());calc();document.getElementById('b-'+s.id)?.scrollIntoView({block:'start'});return}
+ const fpb=e.target.closest('[data-fp]');if(fpb){FP=fpb.dataset.fp;store.set('eu27-fp',FP);$('#qSeat').value=FPD[FP].q.seat;$('#vSeat').value=FPD[FP].v.seat;const ds=eff(S.find(x=>x.id==='doha'));R.doha=ds.rate;FD.doha=ds.food;renderAll();pts();return}
+ const v=e.target.closest('[data-var]');if(v){const s=S.find(x=>x.vars);const old=VAR[s.id]||'naxos',nw=v.dataset.var;if(nw==='london'&&old!=='london'&&N.naxos===7)N.naxos=8;if(old==='london'&&nw!=='london'&&N.naxos===8)N.naxos=7;VAR[s.id]=nw;store.set('eu27-var',VAR);const ef=eff(s);R[s.id]=ef.rate;FD[s.id]=ef.food;renderAll();document.getElementById('b-'+s.id)?.scrollIntoView({block:'start'});return}
+ const z=e.target.closest('[data-zell]');if(z){if(N.zell>0){PREV.zell=N.zell;N.zell=0}else N.zell=PREV.zell||DEF.zell;store.set('eu27-prev',PREV);renderAll();document.getElementById('b-zell')?.scrollIntoView({block:'start'});return}
+});
+document.addEventListener('click',e=>{const b=e.target.closest('.step button');if(!b)return;e.preventDefault();const id=b.dataset.id;N[id]=Math.max(0,Math.min(21,(N[id]||0)+ +b.dataset.d));renderAll()});
+startEl.addEventListener('change',()=>{if(startEl.value){ANC={k:'start',v:startEl.value};renderAll()}});
+[['lvDep','dep'],['lvArr','arr'],['lvRec','rec']].forEach(([id,k])=>{const el=document.getElementById(id);el.checked=LV[k];el.addEventListener('change',()=>{LV[k]=el.checked;leaveCalc(plan())})});
+endEl.addEventListener('change',()=>{if(endEl.value){ANC={k:'end',v:endEl.value};renderAll()}});
+document.addEventListener('change',e=>{const t=e.target;
+ if(t.dataset.inc){const id=t.dataset.inc;if(t.checked)N[id]=PREV[id]||DEF[id]||1;else{PREV[id]=N[id]||DEF[id];N[id]=0}store.set('eu27-prev',PREV);renderAll()}
+ else if(t.dataset.ev){EV[t.dataset.ev]=t.checked;store.set('eu27-ev',EV);const d=t.closest('.picks'),sid=t.dataset.ev.split(':')[0],px=PX[sid],on=px.ev.filter(x=>evOn(sid,x));d.querySelector('summary span').textContent=`${on.length} ticked · ${eur(on.reduce((a,x)=>a+(+evCost(sid,x)||0),0))}`;drawLines()}
+ else if(t.dataset.ab){t.checked?AB.add(t.dataset.ab):AB.delete(t.dataset.ab);store.set('eu27-ab',[...AB]);renderShort()}
+});
+$('#resetN').addEventListener('click',()=>{N=Object.assign({},DEF);ANC={k:'start',v:'2027-09-10'};renderAll()});
+renderAll();
+
+/* ---------- points ---------- */
+const pts=()=>{['q','v'].forEach(k=>{const bal=+$('#'+k+'Bal').value||0,seat=+$('#'+k+'Seat').value||0,need=seat*4,left=bal-need;$('#'+k+'Need').textContent=need.toLocaleString('en-AU');const el=$('#'+k+'Left');el.textContent=(left<0?'Short ':'')+Math.abs(left).toLocaleString('en-AU');el.className=left<0?'short':'ok'})};
+$('#qSeat').value=FPD[FP].q.seat;$('#vSeat').value=FPD[FP].v.seat;
+['#qBal','#qSeat','#vBal','#vSeat'].forEach(s=>$(s).addEventListener('input',()=>{pts();drawLines()}));pts();drawLines();
+
+/* ---------- passes ---------- */
+const passes=[
+ ['FrecciaFAMILY, Trenitalia','Under-15s travel free and adults pay half the Base fare on Frecciarossa trains, for family groups of 2 to 5. Your 14-year-old rides free, your 16-year-old pays full. Book by midnight 15 days before travel; it is changeable and refundable.','Use on: Salerno to Rome, Rome to Florence'],
+ ['Under-18s free at Italian state sites','Colosseum, Forum, Palatine, Pompeii and other state museums are free for under-18s. You still need to book their free timed tickets, especially for the Colosseum.','Saves about €70 at the Colosseum and Pompeii alone'],
+ ['Campania ArteCard, 3 days, €32','Free entry to your first two sites (Pompeii and the Archaeological Museum) plus Naples transit and the Circumvesuviana. Adults only, since the girls are free. Does not cover Amalfi Coast SITA buses or the Alibus.','Buy for the two adults'],
+ ['Roma Pass: probably skip','€38 for 48 hours or €62.90 for 72 hours, with one or two free entries and unlimited metro and bus. It excludes the Vatican and the girls are already free at the Colosseum, so it barely breaks even. Tap a contactless card on the metro instead.','Not worth it for this trip'],
+ ['Vatican reduced tickets','Ages 6 to 18 pay €10 instead of €20 (plus €5 online booking). Book the earliest slot on the official site.','Saves €20'],
+ ['Zell am See-Kaprun Summer Card','Free when you stay at a partner hotel or apartment, issued at check-in and valid until 31 October. Covers Kitzsteinhorn glacier, Schmittenhöhe, lake boats, buses and pools. You only pay a small nightly levy (about €9 adult, €4.64 child from mid-September).','Saves well over €300 in two days'],
+ ['Qatar Airways Doha stopover','Hotel packages from US$14 a person a night at 4-star hotels for 12 to 96 hour stopovers, up to four nights. Needs a Qatar ticket, which is why Athens to Doha is booked on Qatar.','Doha hotel for about A$300 total'],
+ ['Pay like a local','A no-FX-fee card or Wise account saves 2 to 3% on every tap. Over a trip this size that is roughly A$800.','Set up before you go']
+];
+$('#passList').innerHTML=passes.map(p=>`<div class="card"><h3>${p[0]}</h3><p>${p[1]}</p><p class="muted"><b>${p[2]}</b></p></div>`).join('');
+
+/* ---------- checklist ---------- */
+const ck=[
+ ['Now','Call Qantas about Emirates to Dubai plus flydubai to Naples on Classic Reward. Fallback: reward seats to Rome. Book 2 + 2 if four won’t show'],
+ ['Now','Book Velocity reward seats Doha to Sydney. Top up the small points gap'],
+ ['Now','Confirm dates with Dave’s parents, your sister’s family and Dave’s siblings for Majorca and Naxos'],
+ ['Jan to Mar 2027','Book Praiano, Rome apartment and Naxos villa on free-cancellation rates'],
+ ['Jan to Mar 2027','Check everyone’s passports are valid until at least April 2028'],
+ ['Jan to Mar 2027','Buy travel insurance when you make the first big booking'],
+ ['Apr to Jun 2027','Book Nice to Palma, Palma to Salzburg and Munich to Athens once 2027 timetables load'],
+ ['Apr to Jun 2027','Book Athens to Doha on Qatar, then add the Doha stopover package'],
+ ['Apr to Jun 2027','Check Schengen entry rules and whether the ETIAS travel authorisation is in force'],
+ ['Jun to Aug 2027','Book Frecciarossa tickets with FrecciaFAMILY (at least 15 days before)'],
+ ['Jul 2027','Book Vatican Museums, earliest slot'],
+ ['Aug 2027','Book Colosseum (30 days out) including the girls’ free tickets, plus Leaning Tower slot'],
+ ['Aug 2027','Book Amalfi boat day, Naxos lessons, Blue Star ferry and Doha desert safari'],
+ ['Aug 2027','Order eSIMs and set up a no-FX-fee card']
+];
+let done=store.get('eu27-ck',[]);
+const drawCk=()=>{
+ $('#ckList').innerHTML=ck.map((c,i)=>`<label class="ck${done.includes(i)?' done':''}"><input type="checkbox" data-i="${i}"${done.includes(i)?' checked':''}><span><span class="when">${c[0]}</span><br><span class="what">${esc(c[1])}</span></span></label>`).join('');
+ $('#ckCount').textContent=`${done.length} of ${ck.length} done`;$('#ckBar').style.width=(done.length/ck.length*100)+'%';
+};
+$('#ckList').addEventListener('change',e=>{const i=+e.target.dataset.i;done=e.target.checked?[...done,i]:done.filter(x=>x!==i);store.set('eu27-ck',done);drawCk()});
+drawCk();
+
+/* ---------- tabs ---------- */
+const views=['overview','itinerary','budget','flights','passes','checklist'];
+const show=()=>{const h=location.hash.slice(1),v=views.includes(h)?h:'overview';views.forEach(n=>document.getElementById('v-'+n).classList.toggle('on',n===v));document.querySelectorAll('nav.tabs a').forEach(a=>a.setAttribute('aria-current',a.getAttribute('href')==='#'+v))};
+window.addEventListener('hashchange',()=>{show();if(location.hash)document.querySelector('nav.tabs').scrollIntoView({block:'start'})});
+show();
+};
+</script>
+<div id="gate" style="position:fixed;inset:0;z-index:50;background:var(--bg);display:grid;place-items:center;padding:24px;text-align:center"><div><div style="margin-bottom:12px"><svg viewBox="0 0 420 500" width="96" height="114" role="img" aria-label="Map of Europe" style="display:block;margin:0 auto"><rect width="420" height="500" rx="48" fill="#dcecf3"/><g fill="#0d4a6b" stroke="#0d4a6b" stroke-width="2" stroke-linejoin="round"><polygon points="20,377 30,364 90,370 98,338 65,312 90,303 125,274 150,263 160,242 195,237 192,214 196,194 215,187 216,214 233,230 250,234 295,224 320,217 340,195 351,164 390,161 410,162 410,338 395,370 390,396 370,406 345,412 350,439 335,462 322,445 320,422 305,410 300,390 265,364 246,343 233,347 235,364 250,384 270,396 295,413 275,429 266,442 266,416 250,406 235,395 215,377 198,359 180,369 150,372 141,385 115,410 105,426 103,447 90,459 55,468 47,458 35,452 20,433"/><polygon points="160,182 160,130 210,104 260,52 310,26 390,13 410,26 390,78 360,84 320,117 290,156 300,169 275,202 250,214 238,208 220,172 190,182"/><polygon points="53,285 125,269 127,251 110,240 94,213 90,187 75,174 60,174 50,195 55,214 80,225 65,243 58,264 70,268"/><polygon points="10,265 50,260 50,234 35,217 10,231"/><polygon points="234,442 266,438 260,459"/><polygon points="195,403 206,403 206,426 194,429"/><polygon points="196,378 204,377 204,398"/><polygon points="133,421 145,417 142,426"/><polygon points="345,473 373,477 353,480"/></g><polyline points="253,404 235,391 214,368 183,368 137,421 347,442 364,454" fill="none" stroke="#f4c542" stroke-width="9" stroke-dasharray="4 14" stroke-linecap="round"/><g fill="#f4c542" stroke="#ffffff" stroke-width="4"><circle cx="253" cy="404" r="7"/><circle cx="235" cy="391" r="7"/><circle cx="214" cy="368" r="7"/><circle cx="183" cy="368" r="7"/><circle cx="137" cy="421" r="7"/><circle cx="347" cy="442" r="7"/><circle cx="364" cy="454" r="7"/></g></svg></div><p id="gateMsg" class="muted">Loading your trip…</p></div></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="../config.js"></script>
+<script>
+(async()=>{
+ const gate=document.getElementById('gate'),msg=t=>{document.getElementById('gateMsg').innerHTML=t};
+ const cfg=window.BOD_CONFIG||{};
+ if(!window.supabase||!cfg.supabaseUrl){msg('The trip planner couldn\u2019t connect. Check your internet and try again.');return}
+ const sb=supabase.createClient(cfg.supabaseUrl,cfg.supabaseKey);
+ const {data:{session}}=await sb.auth.getSession();
+ if(!session){location.replace('../index.html?next=trips');return}
+ const email=(session.user.email||'').toLowerCase();
+ const {data:role,error:re}=await sb.rpc('bod_my_role');
+ if(re){msg('Something isn\u2019t set up yet: '+String(re.message).replace(/[<>&]/g,''));return}
+ if(!role){msg('You\u2019re signed in, but not on the family list yet. Ask Mum or Dad to add you. <br><br><a href="../index.html">Back to Bank of Dad</a>');return}
+ const params=new URLSearchParams(location.search);
+ let q=sb.from('bod_trips').select('*').order('created_at').limit(1);
+ if(params.get('id'))q=sb.from('bod_trips').select('*').eq('id',params.get('id')).limit(1);
+ let {data:rows,error}=await q;
+ if(error){const det=String((error.code?error.code+': ':'')+error.message).replace(/[<>&]/g,'');msg((/bod_trips/.test(error.message)?'The trips table isn\u2019t ready yet. Run the latest <b>supabase/setup.sql</b> in Supabase, then reload.':'Couldn\u2019t load the trip.')+'<br><br><small>Supabase says: '+det+'</small>');return}
+ let row=rows&&rows[0];
+ if(!row){
+  if(role!=='parent'){msg('No trip has been set up yet. Ask Mum or Dad to open the trip planner first.');return}
+  const r=await sb.from('bod_trips').insert({name:'Europe 2027',data:{},created_by:email,updated_by:email}).select().single();
+  if(r.error){msg('Couldn\u2019t create the trip: '+String(r.error.message).replace(/[<>&]/g,''));return}
+  row=r.data;
+ }
+ const canEdit=role==='parent'||(row.editors||[]).includes(email);
+ const st=document.getElementById('sbSave');
+ const show=t=>{st.textContent=t};
+ let timer=null,saving=false,dirty=false,lastSaved=row.updated_at,warned=false;
+ const save=async()=>{
+  if(saving){dirty=true;return}
+  saving=true;dirty=false;show('Saving…');
+  const now=new Date().toISOString();
+  const r=await sb.from('bod_trips').update({data:window.TRIP.state,updated_by:email,updated_at:now}).eq('id',row.id).select('updated_at').single();
+  saving=false;
+  if(r.error){show('Not saved, retrying');clearTimeout(timer);timer=setTimeout(save,4000);return}
+  lastSaved=r.data.updated_at;show('Saved');
+  if(dirty)save();
+ };
+ window.TRIP={id:row.id,state:row.data||{},canEdit,
+  set(k,v){const a=JSON.stringify(this.state[k]),b=JSON.stringify(v);if(a===b)return;this.state[k]=JSON.parse(b);
+   if(this.booting)return;
+   if(!canEdit){if(!warned){warned=true;show('View only: changes aren\u2019t saved')}return}
+   show('Unsaved');clearTimeout(timer);timer=setTimeout(save,1200)}};
+ if(role==='family')document.getElementById('sbBack').style.display='none';
+ show(canEdit?'Saved':'View only');
+ if(canEdit){
+  const box=document.getElementById('importBox');box.style.display='block';
+  document.getElementById('importBtn').onclick=async()=>{
+   const m=document.getElementById('importMsg');let d;
+   try{d=JSON.parse(document.getElementById('importTxt').value)}catch(e){m.textContent='That doesn\u2019t look like copied settings.';return}
+   if(!d||typeof d!=='object'||!Object.keys(d).every(k=>k.startsWith('eu27-'))){m.textContent='That doesn\u2019t look like copied settings.';return}
+   window.TRIP.state=d;m.textContent='Importing…';clearTimeout(timer);await save();location.reload();
+  };
+ }
+ window.TRIP.booting=true;
+ try{window.startPlanner()}catch(e){msg('The planner hit a problem: '+String(e.message).replace(/[<>&]/g,''));return}
+ window.TRIP.booting=false;
+ gate.remove();
+ // pick up changes made on another device
+ document.addEventListener('visibilitychange',async()=>{
+  if(document.hidden||saving||timer&&st.textContent!=='Saved')return;
+  const r=await sb.from('bod_trips').select('updated_at,updated_by').eq('id',row.id).single();
+  if(r.data&&r.data.updated_at!==lastSaved&&r.data.updated_by!==email)location.reload();
+ });
+ window.addEventListener('beforeunload',e=>{if(st.textContent==='Unsaved'||st.textContent==='Saving…'){e.preventDefault();e.returnValue=''}});
+})();
+</script>
+</body>
+</html>

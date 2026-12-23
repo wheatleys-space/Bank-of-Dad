@@ -96,7 +96,8 @@
   const $app = document.getElementById("app");
   const cfg = window.BOD_CONFIG || {};
   const state = { session: null, me: null, members: [], tab: "money", data: {}, calMonth: null };
-  const tripMode = new URLSearchParams(location.search).get("next") === "trip.html";
+  const nextParam = new URLSearchParams(location.search).get("next");
+  const tripMode = ["trips", "trip.html"].includes(nextParam);
   const EUROPE_MAP = `<svg viewBox="0 0 420 500" width="96" height="114" role="img" aria-label="Map of Europe" style="display:block;margin:0 auto"><rect width="420" height="500" rx="48" fill="#dcecf3"/><g fill="#0d4a6b" stroke="#0d4a6b" stroke-width="2" stroke-linejoin="round"><polygon points="20,377 30,364 90,370 98,338 65,312 90,303 125,274 150,263 160,242 195,237 192,214 196,194 215,187 216,214 233,230 250,234 295,224 320,217 340,195 351,164 390,161 410,162 410,338 395,370 390,396 370,406 345,412 350,439 335,462 322,445 320,422 305,410 300,390 265,364 246,343 233,347 235,364 250,384 270,396 295,413 275,429 266,442 266,416 250,406 235,395 215,377 198,359 180,369 150,372 141,385 115,410 105,426 103,447 90,459 55,468 47,458 35,452 20,433"/><polygon points="160,182 160,130 210,104 260,52 310,26 390,13 410,26 390,78 360,84 320,117 290,156 300,169 275,202 250,214 238,208 220,172 190,182"/><polygon points="53,285 125,269 127,251 110,240 94,213 90,187 75,174 60,174 50,195 55,214 80,225 65,243 58,264 70,268"/><polygon points="10,265 50,260 50,234 35,217 10,231"/><polygon points="234,442 266,438 260,459"/><polygon points="195,403 206,403 206,426 194,429"/><polygon points="196,378 204,377 204,398"/><polygon points="133,421 145,417 142,426"/><polygon points="345,473 373,477 353,480"/></g><polyline points="253,404 235,391 214,368 183,368 137,421 347,442 364,454" fill="none" stroke="#f4c542" stroke-width="9" stroke-dasharray="4 14" stroke-linecap="round"/><g fill="#f4c542" stroke="#ffffff" stroke-width="4"><circle cx="253" cy="404" r="7"/><circle cx="235" cy="391" r="7"/><circle cx="214" cy="368" r="7"/><circle cx="183" cy="368" r="7"/><circle cx="137" cy="421" r="7"/><circle cx="347" cy="442" r="7"/><circle cx="364" cy="454" r="7"/></g></svg>`;
   const brandLogo = () => tripMode ? `<div class="logo">${EUROPE_MAP}</div>` : `<div class="logo">🏦</div>`;
   let sb = null;
@@ -172,8 +173,7 @@
     await loadMembers();
     state.me = state.members.find(m => m.email === state.session.user.email.toLowerCase());
     if (!state.me) return renderNotMember();
-    const next = new URLSearchParams(location.search).get("next");
-    if (next === "trip.html" || state.me.role === "family") { location.replace("trip.html"); return; }
+    if (tripMode || state.me.role === "family") { location.replace("trips/"); return; }
     await loadAll();
     render();
   }
@@ -261,7 +261,7 @@
       <main id="view"></main>
       <nav>${tabs.map(([k, ic, l]) => `<button data-t="${k}" class="${state.tab === k ? "on" : ""}"><span class="ic">${ic}</span>${l}${pend[k] ? `<span class="badge">${pend[k]}</span>` : ""}</button>`).join("")}</nav>`;
     $app.querySelector("#out").onclick = () => sb.auth.signOut();
-    $app.querySelectorAll("nav button").forEach(b => b.onclick = () => { if (b.dataset.t === "trips") { location.href = "trip.html"; return; } state.tab = b.dataset.t; render(); window.scrollTo(0, 0); });
+    $app.querySelectorAll("nav button").forEach(b => b.onclick = () => { if (b.dataset.t === "trips") { location.href = "trips/"; return; } state.tab = b.dataset.t; render(); window.scrollTo(0, 0); });
     const view = $app.querySelector("#view");
     ({ money: viewMoney, cabana: viewCabana, taxi: viewTaxi, family: viewFamily })[state.tab](view);
   }

@@ -1,6 +1,7 @@
 {
   "name": "Bank of Dad",
   "short_name": "Bank of Dad",
+  "id": "./",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
