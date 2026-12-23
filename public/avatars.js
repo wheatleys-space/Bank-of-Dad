@@ -206,10 +206,16 @@ for (const k of Object.keys(ART)) ART[k].group ||= 'animals';
 export const AVATAR_KEYS = Object.keys(ART);
 export const PEOPLE_KEYS = AVATAR_KEYS.filter((k) => ART[k].group === 'people');
 export const ANIMAL_KEYS = AVATAR_KEYS.filter((k) => ART[k].group === 'animals');
-export const avatarName = (key) => ART[key]?.name || 'Animal';
+export const isPhoto = (key) => /^photo:/.test(key || '');
+export const avatarName = (key) => (isPhoto(key) ? 'Photo' : ART[key]?.name || 'Animal');
 
 /** An avatar as inline SVG. */
 export function avatar(key, { size = 40, label = '' } = {}) {
+  const photo = /^photo:(av-[A-Za-z0-9_-]+\.(?:jpg|png|webp))$/.exec(key || '');
+  if (photo) {
+    const alt = label ? `alt="${label}"` : 'alt="" aria-hidden="true"';
+    return `<img class="avatar photo" src="/api/avatar-photos/${photo[1]}" width="${size}" height="${size}" ${alt} loading="lazy" decoding="async">`;
+  }
   const a = ART[key] || ART.bear;
   const a11y = label ? `role="img" aria-label="${label}"` : 'aria-hidden="true" focusable="false"';
   return `<svg class="avatar" width="${size}" height="${size}" viewBox="0 0 100 100" ${a11y}><defs><clipPath id="av-${key}"><circle cx="50" cy="50" r="50"/></clipPath></defs><g clip-path="url(#av-${key})"><rect width="100" height="100" fill="${a.bg}"/>${a.body}</g></svg>`;

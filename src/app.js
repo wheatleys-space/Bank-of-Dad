@@ -196,12 +196,19 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     'blonde-long', 'blonde-ponytail', 'strawberry-long', 'strawberry-braid', 'clubhouse-cap', 'cap-sunnies', 'dark-long', 'dark-shoulder'];
   const NAMED = { mel: 'giraffe', mum: 'giraffe', mom: 'giraffe', dave: 'elephant', david: 'elephant', dad: 'elephant', lana: 'koala', izzy: 'rabbit', isabel: 'rabbit', isabella: 'rabbit' };
   const SPARE = ['fox', 'panda', 'lion', 'bear'];
+  // A family's own photo, kept with the receipts and only served to that family.
+  const PHOTO_RE = /^photo:(av-[A-Za-z0-9_-]+\.(?:jpg|png|webp))$/;
   function avatarOf(u) {
-    if (AVATARS.includes(u.avatar)) return u.avatar;
+    if (AVATARS.includes(u.avatar) || PHOTO_RE.test(u.avatar || '')) return u.avatar;
     const first = String(u.name || '').trim().split(/\s+/)[0].toLowerCase();
     return NAMED[first] || SPARE[(Number(u.id) || 0) % SPARE.length];
   }
-  const avatarKey = (v) => {
+  const avatarKey = async (v, familyId) => {
+    const photo = PHOTO_RE.exec(String(v));
+    if (photo) {
+      if (!(await one('SELECT 1 AS ok FROM avatar_photos WHERE file = ? AND family_id = ?', photo[1], familyId))) throw bad('Unknown photo');
+      return v;
+    }
     if (!AVATARS.includes(v)) throw bad('Unknown avatar');
     return v;
   };
@@ -369,7 +376,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
   app.patch('/api/me', requireUser, async (c) => {
     const me = c.get('user');
     const b = await body(c);
-    if (b.avatar !== undefined) await run('UPDATE users SET avatar = ? WHERE id = ?', avatarKey(b.avatar), me.id);
+    if (b.avatar !== undefined) await run('UPDATE users SET avatar = ? WHERE id = ?', await avatarKey(b.avatar, me.family_id), me.id);
     return c.json({ me: await publicMe(await one(`SELECT u.*, f.name AS family_name, f.currency, f.time_zone, f.shopping_approver_id, f.cabana_check_in,
       f.cabana_check_out, f.shop_order_by, f.shop_delivery, f.shop_delivery_time, f.shop_settled FROM users u JOIN families f ON f.id = u.family_id WHERE u.id = ?`, me.id)) });
   });
@@ -511,7 +518,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
       }
     }
     const hash = b.password ? await credential(b.password) : m.password_hash;
-    const av = b.avatar !== undefined ? avatarKey(b.avatar) : m.avatar;
+    const av = b.avatar !== undefined ? await avatarKey(b.avatar, me.family_id) : m.avatar;
     const stmts = [q('UPDATE users SET name = ?, username = ?, active = ?, password_hash = ?, avatar = ? WHERE id = ?', name, user, active, hash, av, m.id)];
     if (b.password || !active) stmts.push(q('DELETE FROM sessions WHERE user_id = ? AND token != ?', m.id, c.get('token') || ''));
     await db.batch(stmts);
@@ -633,6 +640,32 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     const updated = await loadExpense(me, e.id);
     if (updated.status !== 'pending') later(c, () => notifier.decisionMade(updated));
     return c.json(shapeExpense(updated));
+  });
+
+  // Photo avatars: anyone can upload one (then choose it for themselves, or a parent for anyone).
+  app.post('/api/avatar-photos', requireUser, async (c) => {
+    const me = c.get('user');
+    const b = await body(c);
+    const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String(b.image));
+    if (!m) throw bad('Photo must be a JPEG, PNG or WebP image');
+    const bytes = Buffer.from(m[2], 'base64');
+    if (bytes.length > 1024 * 1024) throw bad('Photo is too large (max 1 MB)');
+    const file = `av-${randomToken(16)}.${RECEIPT_TYPES[m[1]]}`;
+    await receipts.put(file, new Uint8Array(bytes), m[1]);
+    await run('INSERT INTO avatar_photos (file, family_id, uploaded_by) VALUES (?, ?, ?)', file, me.family_id, me.id);
+    return c.json({ avatar: `photo:${file}` }, 201);
+  });
+
+  app.get('/api/avatar-photos/:file', requireUser, async (c) => {
+    const me = c.get('user');
+    const file = c.req.param('file');
+    if (!/^av-[A-Za-z0-9_-]+\.(jpg|png|webp)$/.test(file)) throw new HttpError(404, 'Not found');
+    if (!(await one('SELECT 1 AS ok FROM avatar_photos WHERE file = ? AND family_id = ?', file, me.family_id))) throw new HttpError(404, 'Not found');
+    const got = await receipts.get(file);
+    if (!got) throw new HttpError(404, 'Not found');
+    return new Response(got.body, {
+      headers: { 'Content-Type': got.type || 'application/octet-stream', 'Cache-Control': 'private, max-age=604800, immutable', ...SECURITY_HEADERS },
+    });
   });
 
   app.get('/api/receipts/:file', requireUser, async (c) => {

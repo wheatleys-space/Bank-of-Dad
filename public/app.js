@@ -1,6 +1,6 @@
 import { columnChart, barChart, donutChart, swatch } from './charts.js';
 import { icon } from './icons.js';
-import { avatar, avatarName, PEOPLE_KEYS, ANIMAL_KEYS } from './avatars.js';
+import { avatar, avatarName, isPhoto, PEOPLE_KEYS, ANIMAL_KEYS } from './avatars.js';
 import { deriveKey, newCredential } from './kdf.js';
 
 // ---------------------------------------------------------------------------
@@ -1922,11 +1922,30 @@ function timeZoneOptions(current) {
 }
 
 /** A grid of animals to pick from. */
-function avatarGrid(selected, labelledBy) {
-  const group = (title, keys) => html`<h3 class="avatar-group">${title}</h3>
-    <div class="avatar-grid" role="group" aria-label="${title}">${keys.map((k) => html`<button type="button" class="avatar-pick" data-pick="${k}" aria-pressed="${k === selected}">
-      ${raw(avatar(k, { size: 56 }))}<span>${avatarName(k)}</span></button>`)}</div>`;
-  return html`<div class="avatar-choices" aria-labelledby="${labelledBy}">${group('People', PEOPLE_KEYS)}${group('Animals', ANIMAL_KEYS)}</div>`;
+function avatarGrid(selected, labelledBy, { photos = true } = {}) {
+  const pick = (k) => html`<button type="button" class="avatar-pick" data-pick="${k}" aria-pressed="${k === selected}">
+      ${raw(avatar(k, { size: 56 }))}<span>${avatarName(k)}</span></button>`;
+  const group = (title, keys, extra = '') => html`<h3 class="avatar-group">${title}</h3>
+    <div class="avatar-grid" role="group" aria-label="${title}">${keys.map(pick)}${extra}</div>`;
+  const photoGroup = photos ? group('Photo', isPhoto(selected) ? [selected] : [], html`<label class="avatar-pick upload-pick">
+      <span class="upload-ico">${I('camera', { size: 24 })}</span><span>Upload a photo</span>
+      <input type="file" accept="image/*" class="visually-hidden" data-photo-upload></label>`) : '';
+  return html`<div class="avatar-choices" aria-labelledby="${labelledBy}">${photoGroup}${group('People', PEOPLE_KEYS)}${group('Animals', ANIMAL_KEYS)}</div>`;
+}
+// Shrink a picture to a 320px square (cropped from the middle) before it's uploaded.
+async function squarePhoto(file) {
+  const img = await new Promise((ok, fail) => {
+    const i = new Image();
+    i.onload = () => ok(i);
+    i.onerror = () => fail(new Error("That picture couldn't be opened"));
+    i.src = URL.createObjectURL(file);
+  });
+  const side = Math.min(img.naturalWidth, img.naturalHeight);
+  const c = document.createElement('canvas');
+  c.width = c.height = 320;
+  c.getContext('2d').drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, 320, 320);
+  URL.revokeObjectURL(img.src);
+  return c.toDataURL('image/jpeg', 0.86);
 }
 function wireAvatarGrid(root, onPick) {
   root.addEventListener('click', async (e) => {
@@ -1935,9 +1954,19 @@ function wireAvatarGrid(root, onPick) {
     $$('[data-pick]', b.closest('.avatar-choices')).forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
     if (onPick) await busy(b, () => onPick(b.dataset.pick));
   });
+  root.addEventListener('change', async (e) => {
+    const input = e.target.closest('[data-photo-upload]');
+    if (!input || !input.files[0]) return;
+    const label = input.closest('label');
+    label.classList.add('busy');
+    try {
+      const { avatar: key } = await POST('/api/avatar-photos', { image: await squarePhoto(input.files[0]) });
+      if (onPick) await onPick(key);
+    } catch (err) { toast(err.message, 'error'); } finally { label.classList.remove('busy'); input.value = ''; }
+  });
 }
 function avatarPicker(name, current, onPick) {
-  const m = modal(html`${modalHead(`Choose ${name}'s avatar`)}<p class="muted small">Pick a person or an animal.</p>${avatarGrid(current, 'pick-h')}`.s);
+  const m = modal(html`${modalHead(`Choose ${name}'s avatar`)}<p class="muted small">Upload a photo, or pick a person or an animal.</p>${avatarGrid(current, 'pick-h')}`.s);
   wireAvatarGrid(m.root, async (key) => { await onPick(key); m.close(); });
 }
 
@@ -1947,7 +1976,7 @@ function memberForm(m) {
   const modalRef = modal(html`${modalHead(isNew ? `Add a ${kid ? 'child' : 'parent'}` : `Edit ${m.name}`)}
     <form id="member-form" novalidate>
       <div class="field"><label for="m-name">Name</label><input id="m-name" name="name" value="${m.name || ''}" maxlength="60" required></div>
-      ${isNew ? html`<div class="field"><span class="label" id="m-av-label">Avatar <span class="muted">(optional, you can change it later)</span></span>${avatarGrid('', 'm-av-label')}</div>` : ''}
+      ${isNew ? html`<div class="field"><span class="label" id="m-av-label">Avatar <span class="muted">(optional, you can change it later)</span></span>${avatarGrid('', 'm-av-label', { photos: false })}</div>` : ''}
       <div class="field"><label for="m-user">Username</label><input id="m-user" name="username" value="${m.username || ''}" autocapitalize="none" required><div class="hint">What they type to log in. Letters and numbers, no spaces.</div></div>
       <div class="field"><label for="m-pw">${isNew ? (kid ? 'PIN or password' : 'Password') : 'New password'}</label>
         <input id="m-pw" name="password" type="text" autocomplete="off" ${raw(kid ? 'inputmode="numeric"' : '')} placeholder="${isNew ? '' : 'Leave blank to keep the current one'}">
