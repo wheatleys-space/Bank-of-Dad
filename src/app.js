@@ -126,7 +126,12 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
 
   app.use('*', async (c, next) => {
     await next();
-    for (const [k, v] of Object.entries(SECURITY_HEADERS)) c.header(k, v);
+    const own = c.res.headers.get('X-Own-Policy');
+    for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
+      if (own && (k === 'Content-Security-Policy' || k === 'X-Frame-Options')) continue;
+      c.header(k, v);
+    }
+    if (own) c.res.headers.delete('X-Own-Policy');
   });
   app.use('/api/*', bodyLimit({ maxSize: 8 * 1024 * 1024, onError: (c) => c.json({ error: 'That upload is too big' }, 413) }));
   app.use('/api/*', async (c, next) => {
@@ -654,6 +659,117 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     await receipts.put(file, new Uint8Array(bytes), m[1]);
     await run('INSERT INTO avatar_photos (file, family_id, uploaded_by) VALUES (?, ?, ?)', file, me.family_id, me.id);
     return c.json({ avatar: `photo:${file}` }, 201);
+  });
+
+  // ---------- trips ----------
+  // A trip is a planner page (uploaded by a parent, kept private in storage) plus a shared saved state.
+  // The page's own browser storage is swapped for the shared state, so everyone sees the same plan
+  // and signs in with their Bank of Dad login.
+  const MAX_TRIP_PAGE = 2 * 1024 * 1024;
+  const MAX_TRIP_STATE = 1024 * 1024;
+  const tripOf = async (c) => {
+    const me = c.get('user');
+    const t = await one('SELECT * FROM trips WHERE id = ? AND family_id = ?', intId(c.req.param('id')), me.family_id);
+    if (!t) throw new HttpError(404, 'Trip not found');
+    return t;
+  };
+  const tripOut = (t) => ({ id: t.id, name: t.name, has_page: !!t.page_file, updated_at: t.updated_at, updated_by_name: t.updated_by_name || null });
+
+  app.get('/api/trips', requireUser, async (c) => {
+    const me = c.get('user');
+    const rows = await all(`SELECT t.*, u.name AS updated_by_name FROM trips t LEFT JOIN users u ON u.id = t.updated_by
+      WHERE t.family_id = ? ORDER BY t.created_at DESC, t.id DESC`, me.family_id);
+    return c.json(rows.map(tripOut));
+  });
+
+  app.post('/api/trips', requireParent, async (c) => {
+    const me = c.get('user');
+    const b = await body(c);
+    const name = str(b.name, 'Trip name', { max: 80 });
+    const r = await run('INSERT INTO trips (family_id, name, created_by, updated_by) VALUES (?, ?, ?, ?)', me.family_id, name, me.id, me.id);
+    return c.json(tripOut({ id: Number(r.meta?.last_row_id ?? r.lastInsertRowid), name, page_file: null, updated_at: new Date(now()).toISOString() }), 201);
+  });
+
+  app.patch('/api/trips/:id', requireParent, async (c) => {
+    const t = await tripOf(c);
+    const b = await body(c);
+    const name = str(b.name, 'Trip name', { max: 80 });
+    await run("UPDATE trips SET name = ?, updated_at = datetime('now') WHERE id = ?", name, t.id);
+    return c.json({ id: t.id, name });
+  });
+
+  app.delete('/api/trips/:id', requireParent, async (c) => {
+    const t = await tripOf(c);
+    await run('DELETE FROM trips WHERE id = ?', t.id);
+    if (t.page_file) later(c, () => receipts.delete(t.page_file));
+    return c.json({ ok: true });
+  });
+
+  app.put('/api/trips/:id/page', requireParent, async (c) => {
+    const me = c.get('user');
+    const t = await tripOf(c);
+    const b = await body(c);
+    const html = String(b.html || '');
+    if (!/<html[\s>]/i.test(html) || !/<\/html>/i.test(html)) throw bad('That doesn’t look like a web page (.html file)');
+    const bytes = new TextEncoder().encode(html);
+    if (bytes.length > MAX_TRIP_PAGE) throw bad('That page is too big (max 2 MB)');
+    const file = `trip-${randomToken(16)}.html`;
+    await receipts.put(file, bytes, 'text/html');
+    await run("UPDATE trips SET page_file = ?, updated_by = ?, updated_at = datetime('now') WHERE id = ?", file, me.id, t.id);
+    if (t.page_file) later(c, () => receipts.delete(t.page_file));
+    return c.json({ ok: true });
+  });
+
+  app.get('/api/trips/:id/state', requireUser, async (c) => {
+    const me = c.get('user');
+    const t = await tripOf(c);
+    let state = {};
+    try { state = JSON.parse(t.state) || {}; } catch { /* start fresh */ }
+    return c.json({ state, rev: t.rev, can_edit: me.role === 'parent', name: t.name });
+  });
+
+  // Merge changed keys, so two people editing different parts of the plan don't undo each other.
+  app.put('/api/trips/:id/state', requireParent, async (c) => {
+    const me = c.get('user');
+    const t = await tripOf(c);
+    const b = await body(c);
+    const set = b.set && typeof b.set === 'object' ? b.set : {};
+    const del = Array.isArray(b.del) ? b.del : [];
+    let state = {};
+    try { state = JSON.parse(t.state) || {}; } catch { /* start fresh */ }
+    for (const [k, v] of Object.entries(set)) {
+      if (typeof k !== 'string' || k.length > 200 || typeof v !== 'string') throw bad('Invalid trip data');
+      state[k] = v;
+    }
+    for (const k of del) delete state[String(k)];
+    const text = JSON.stringify(state);
+    if (text.length > MAX_TRIP_STATE) throw bad('This trip has too much saved data');
+    await run("UPDATE trips SET state = ?, rev = rev + 1, updated_by = ?, updated_at = datetime('now') WHERE id = ?", text, me.id, t.id);
+    return c.json({ ok: true, rev: t.rev + 1 });
+  });
+
+  // The trip's page itself, for family members only. Its inline script gets a one-time nonce,
+  // and its browser storage is swapped for the shared trip state (see public/trip-bridge.js).
+  app.get('/api/trips/:id/view', async (c) => {
+    if (!c.get('user')) return c.redirect('/#/login', 302);
+    const t = await tripOf(c);
+    if (!t.page_file) return c.redirect('/#/trips', 302);
+    const got = await receipts.get(t.page_file);
+    if (!got) throw new HttpError(404, 'Trip page not found');
+    let html = await new Response(got.body).text();
+    const nonce = randomToken(16);
+    html = html
+      .replace(/\blocalStorage\b/g, '__tripStorage')
+      .replace(/<script(?![^>]*\bsrc=)([^>]*)>/gi, `<script nonce="${nonce}"$1>`)
+      .replace(/<head([^>]*)>/i, `<head$1>\n<script src="/trip-bridge.js?v=1" data-trip="${t.id}"></script>`);
+    const csp = `default-src 'self'; script-src 'self' 'nonce-${nonce}'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; `
+      + "font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+    return new Response(html, {
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': csp,
+        'X-Frame-Options': 'DENY', 'X-Own-Policy': '1',
+      },
+    });
   });
 
   app.get('/api/avatar-photos/:file', requireUser, async (c) => {

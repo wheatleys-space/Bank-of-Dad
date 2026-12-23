@@ -111,6 +111,7 @@ const GET = (u) => api('GET', u);
 const POST = (u, b = {}) => api('POST', u, b);
 const PATCH = (u, b) => api('PATCH', u, b);
 const DEL = (u) => api('DELETE', u);
+const PUT = (u, b) => api('PUT', u, b);
 
 function toast(msg, kind = '') {
   const t = document.createElement('div');
@@ -306,6 +307,7 @@ const ROUTES = [
   { re: /^\/bookings(?:\/(taxi|cabana))?$/, view: (tab) => go(`/${tab || 'taxi'}`) },
   { re: /^\/shopping$/, view: viewShopping },
   { re: /^\/account$/, view: viewAccount },
+  { re: /^\/trips$/, view: viewTrips },
 ];
 
 // Renders run one at a time; a navigation during a render queues one more pass, so the
@@ -490,11 +492,114 @@ async function viewHome() {
             <span class="activity-ico">${I(ico, { size: 16 })}</span></a></li>`;
         })}</ul>` : html`<div class="empty">${emptyBlock('sparkles', others.length ? 'Nothing new in the last few weeks.' : 'Add your family on the Family page to get going.')}</div>`}
       </section>
+      <section class="card" id="home-trips" hidden></section>
       <section class="card"><h2>Quick actions</h2>
         <div class="quick">${actions.map(([href, ico, label]) => html`<a class="quick-btn" href="#${href}"><span class="quick-ico">${I(ico, { size: 22 })}</span>${label}</a>`)}</div>
       </section>
     </div>`.s;
   wirePushBanner($('#main'));
+  homeTrips();
+}
+
+async function homeTrips() {
+  const box = $('#home-trips');
+  if (!box) return;
+  const trips = await GET('/api/trips').catch(() => []);
+  if (!trips.length && state.me.role !== 'parent') return;
+  box.hidden = false;
+  box.innerHTML = html`<div class="card-head"><h2>Trips</h2><a class="btn small" href="#/trips">${trips.length ? 'All trips' : 'Add a trip'}</a></div>
+    ${trips.length ? html`<ul class="trip-list">${trips.slice(0, 3).map((t) => tripRow(t, false))}</ul>`
+      : html`<p class="muted">Plan a holiday together: add a trip and its planner page, and everyone can open it with their Bank of Dad login.</p>`}`.s;
+}
+
+const tripHref = (t) => `/api/trips/${t.id}/view`;
+function tripRow(t, manage) {
+  const parent = state.me.role === 'parent';
+  return html`<li class="trip-row">
+    <a class="trip-open" ${raw(t.has_page ? `href="${tripHref(t)}"` : 'aria-disabled="true"')}>
+      <span class="trip-ico">${I('plane', { size: 22 })}</span>
+      <span class="trip-text"><strong>${t.name}</strong>
+        <span class="muted small">${t.has_page ? (t.updated_by_name ? `Last changed by ${firstName(t.updated_by_name)} · ${ago(t.updated_at)}` : 'Tap to open') : (parent ? 'Add its planner page to open it' : 'Not ready yet')}</span></span>
+      ${t.has_page ? html`<span class="trip-go" aria-hidden="true">›</span>` : ''}
+    </a>
+    ${manage && parent ? html`<div class="row trip-actions">
+      <label class="btn small">${I('file-text', { size: 16 })} ${t.has_page ? 'Replace page' : 'Add planner page'}<input type="file" accept=".html,.htm,text/html" data-trip-page="${t.id}" hidden></label>
+      ${t.has_page ? html`<button type="button" class="btn small" data-trip-import="${t.id}">Import settings</button>` : ''}
+      <button type="button" class="btn small" data-trip-rename="${t.id}">Rename</button>
+      <button type="button" class="btn small danger" data-trip-delete="${t.id}">Delete</button>
+    </div>` : ''}
+  </li>`;
+}
+
+async function viewTrips() {
+  const parent = state.me.role === 'parent';
+  $('#main').innerHTML = html`<div class="page-head">${pageTitle('plane', 'Trips')}</div><div id="trips-body"><p class="muted">Loading…</p></div>`.s;
+  const draw = async () => {
+    const trips = await GET('/api/trips');
+    $('#trips-body').innerHTML = html`
+      <section class="card">
+        ${trips.length ? html`<ul class="trip-list">${trips.map((t) => tripRow(t, true))}</ul>`
+          : html`<div class="empty">${emptyBlock('plane', parent ? 'No trips yet. Add one below.' : 'No trips yet.')}</div>`}
+      </section>
+      ${parent ? html`<section class="card"><h2>Add a trip</h2>
+        <form id="trip-form" class="row" novalidate>
+          <div class="field grow"><label for="trip-name">Trip name</label><input id="trip-name" maxlength="80" placeholder="e.g. Europe 2027" required></div>
+          <button class="btn primary">Add trip</button>
+        </form>
+        <p class="hint">Then add its planner page (an .html file, such as one Claude made for you). Everyone in the family opens it here with their Bank of Dad login and sees the same plan. Parents' changes are saved for everyone; kids can look, but their changes aren't saved.</p>
+      </section>` : html`<p class="hint">You can look at the plans and try things out, but only Mum and Dad's changes are saved.</p>`}`.s;
+    $('#trip-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const name = $('#trip-name').value.trim();
+      if (!name) { $('#trip-name').focus(); return; }
+      await busy(e.submitter, async () => { await POST('/api/trips', { name }); toast('Trip added'); await draw(); });
+    });
+  };
+  await draw();
+  const body = $('#trips-body');
+  body.addEventListener('change', async (e) => {
+    const inp = e.target.closest('[data-trip-page]');
+    if (!inp || !inp.files[0]) return;
+    const file = inp.files[0];
+    inp.value = '';
+    if (file.size > 2 * 1024 * 1024) { toast('That page is too big (max 2 MB)', 'error'); return; }
+    const page = await file.text();
+    await busy(null, async () => { await PUT(`/api/trips/${inp.dataset.tripPage}/page`, { html: page }); toast('Planner page added'); await draw(); });
+  });
+  body.addEventListener('click', async (e) => {
+    const ren = e.target.closest('[data-trip-rename]');
+    if (ren) {
+      const m = modal(html`${modalHead('Rename trip')}<form id="tr-form" novalidate><div class="field"><label for="tr-name">Trip name</label><input id="tr-name" maxlength="80" required></div><button class="btn primary">Save</button></form>`.s);
+      $('#tr-name', m.root).value = ren.closest('.trip-row').querySelector('strong').textContent;
+      $('#tr-form', m.root).addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        await busy(ev.submitter, async () => { await PATCH(`/api/trips/${ren.dataset.tripRename}`, { name: $('#tr-name', m.root).value.trim() }); m.close(); await draw(); });
+      });
+      return;
+    }
+    const del = e.target.closest('[data-trip-delete]');
+    if (del) {
+      if (await confirmBox('Delete this trip and its saved plan for everyone?', { ok: 'Delete trip', danger: true })) {
+        await busy(del, async () => { await DEL(`/api/trips/${del.dataset.tripDelete}`); toast('Trip deleted'); await draw(); });
+      }
+      return;
+    }
+    const imp = e.target.closest('[data-trip-import]');
+    if (imp) {
+      const m = modal(html`${modalHead('Import settings')}
+        <p>Bring in choices you made in another copy of the planner. In that copy, tap <strong>Copy settings for the web app</strong> at the bottom of the page, then paste here.</p>
+        <form id="ti-form" novalidate><div class="field"><label for="ti-text">Settings</label><textarea id="ti-text" rows="5" required></textarea></div>
+        <p class="error-text" id="ti-err"></p><button class="btn primary">Import</button></form>`.s);
+      $('#ti-form', m.root).addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        let parsed;
+        try { parsed = JSON.parse($('#ti-text', m.root).value); } catch { parsed = null; }
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) { $('#ti-err', m.root).textContent = 'That doesn’t look like copied settings. Copy them again and paste the whole thing.'; return; }
+        const set = Object.fromEntries(Object.entries(parsed).map(([k, v]) => [k, JSON.stringify(v)]));
+        await busy(ev.submitter, async () => { await PUT(`/api/trips/${imp.dataset.tripImport}/state`, { set }); m.close(); toast(`Imported ${Object.keys(set).length} settings`); });
+      });
+    }
+  });
 }
 
 // ---------------------------------------------------------------------------

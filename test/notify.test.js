@@ -111,7 +111,9 @@ test('push notifications for claims, decisions, payments and reminders', async (
   await notifier.tick(new Date(Date.UTC(2026, 11, 30, 7, 5)));
   assert.equal(sent.length, 1);
 
-  // A decision summary left queued (e.g. the Worker was stopped) goes out on the next scheduled run
+  // A decision summary left queued (e.g. the Worker was stopped) goes out on the next scheduled run.
+  // Reminders off first, so the real clock can't land in the reminder hour and add a second message.
+  await dad('PATCH', '/api/family', { reminders: { frequency: 'off' } });
   const c3 = (await amy('POST', '/api/expenses', { description: 'Pens', amount: 2 })).body;
   await settle();
   sent.length = 0;

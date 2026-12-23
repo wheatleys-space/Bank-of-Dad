@@ -70,6 +70,15 @@ The **Shop** button opens one shared shopping list for the whole family.
 - Kids can remove their own items while they're still waiting; parents can remove anything on the list.
 - **Who decides** is set on the Family page ("Shopping list run by"). Left on Automatic, it's the parent called Mel (or Mum); if there's no such parent, any parent can decide.
 
+## Trips
+
+Holiday planners the whole family opens with their Bank of Dad login (Home → Trips, or the Trips card on Home).
+
+- A parent adds a trip and uploads its planner page: a self-contained `.html` file, such as a planner Claude made. The page is kept in the family's private storage (like receipt photos), never in this repository, and only logged-in family members can open it.
+- The page runs as it is, but its browser storage is swapped for the trip's shared saved state (`public/trip-bridge.js`), so everyone sees the same plan. Parents' changes are saved for everyone, merged setting by setting; kids can look and try things, but their changes aren't saved.
+- **Import settings** brings in choices made in another copy of the planner (paste what its *Copy settings for the web app* button copied).
+- The page gets its own content security policy: its inline script runs with a one-time nonce, and it may load Google Fonts, but it can only talk to Bank of Dad.
+
 ## Configuration
 
 On Cloudflare, these are set under **Settings → Variables and Secrets**. With Node, they're environment variables.

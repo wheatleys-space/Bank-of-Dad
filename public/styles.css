@@ -692,3 +692,16 @@ img.avatar.photo { border-radius: 50%; object-fit: cover; display: inline-block;
 .day-bookings .when { display: block; }
 .day-bookings .when svg { vertical-align: -3px; margin-right: .25rem; }
 @media (max-width: 400px) { .half-ini { font-size: .85rem; } .half-ini.am { top: 4px; left: 4px; } .cal-cell .d { font-size: .66rem; padding: 0 .22rem; } }
+/* Trips */
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: .6rem; margin-bottom: .4rem; }
+.card-head h2 { margin: 0; }
+.trip-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .6rem; }
+.trip-row { display: grid; gap: .5rem; }
+.trip-open { display: flex; align-items: center; gap: .8rem; padding: .75rem .9rem; border-radius: 16px; background: var(--brand-soft); color: var(--ink); text-decoration: none; }
+.trip-open[aria-disabled] { opacity: .7; }
+.trip-ico { flex: none; width: 2.6rem; height: 2.6rem; border-radius: 50%; display: grid; place-items: center; background: var(--surface); color: var(--brand); }
+.trip-text { display: grid; gap: .1rem; min-width: 0; }
+.trip-text strong { font-size: 1.05rem; }
+.trip-go { margin-left: auto; font-size: 1.6rem; color: var(--brand); }
+.trip-actions { flex-wrap: wrap; gap: .4rem; }
+.trip-actions label.btn { cursor: pointer; }
