@@ -50,7 +50,8 @@ async function serveFromKv(request, kv) {
 
 export default {
   fetch(request, env, ctx) {
-    if (env.SITE && !new URL(request.url).pathname.startsWith('/api/')) return serveFromKv(request, env.SITE);
+    const path = new URL(request.url).pathname;
+    if (env.SITE && !path.startsWith('/api/') && !path.startsWith('/trip/')) return serveFromKv(request, env.SITE);
     return getApp(env).app.fetch(request, env, ctx);
   },
   scheduled: (controller, env, ctx) => ctx.waitUntil(getApp(env).scheduled(new Date(controller.scheduledTime))),

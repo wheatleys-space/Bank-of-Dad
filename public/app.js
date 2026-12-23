@@ -307,7 +307,7 @@ const ROUTES = [
   { re: /^\/bookings(?:\/(taxi|cabana))?$/, view: (tab) => go(`/${tab || 'taxi'}`) },
   { re: /^\/shopping$/, view: viewShopping },
   { re: /^\/account$/, view: viewAccount },
-  { re: /^\/trips$/, view: viewTrips },
+  { re: /^\/trips$/, view: viewTrips, role: 'parent' },
 ];
 
 // Renders run one at a time; a navigation during a render queues one more pass, so the
@@ -492,39 +492,27 @@ async function viewHome() {
             <span class="activity-ico">${I(ico, { size: 16 })}</span></a></li>`;
         })}</ul>` : html`<div class="empty">${emptyBlock('sparkles', others.length ? 'Nothing new in the last few weeks.' : 'Add your family on the Family page to get going.')}</div>`}
       </section>
-      <section class="card" id="home-trips" hidden></section>
       <section class="card"><h2>Quick actions</h2>
         <div class="quick">${actions.map(([href, ico, label]) => html`<a class="quick-btn" href="#${href}"><span class="quick-ico">${I(ico, { size: 22 })}</span>${label}</a>`)}</div>
       </section>
     </div>`.s;
   wirePushBanner($('#main'));
-  homeTrips();
 }
 
-async function homeTrips() {
-  const box = $('#home-trips');
-  if (!box) return;
-  const trips = await GET('/api/trips').catch(() => []);
-  if (!trips.length && state.me.role !== 'parent') return;
-  box.hidden = false;
-  box.innerHTML = html`<div class="card-head"><h2>Trips</h2><a class="btn small" href="#/trips">${trips.length ? 'All trips' : 'Add a trip'}</a></div>
-    ${trips.length ? html`<ul class="trip-list">${trips.slice(0, 3).map((t) => tripRow(t, false))}</ul>`
-      : html`<p class="muted">Plan a holiday together: add a trip and its planner page, and everyone can open it with their Bank of Dad login.</p>`}`.s;
-}
-
-const tripHref = (t) => `/api/trips/${t.id}/view`;
+const tripHref = (t) => `/trip/${t.id}`;
+const tripLink = (t) => `${location.origin}${tripHref(t)}`;
 function tripRow(t, manage) {
   const parent = state.me.role === 'parent';
   return html`<li class="trip-row">
     <a class="trip-open" ${raw(t.has_page ? `href="${tripHref(t)}"` : 'aria-disabled="true"')}>
       <span class="trip-ico">${I('plane', { size: 22 })}</span>
       <span class="trip-text"><strong>${t.name}</strong>
-        <span class="muted small">${t.has_page ? (t.updated_by_name ? `Last changed by ${firstName(t.updated_by_name)} · ${ago(t.updated_at)}` : 'Tap to open') : (parent ? 'Add its planner page to open it' : 'Not ready yet')}</span></span>
+        <span class="muted small">${t.has_page ? html`${tripLink(t).replace(/^https?:\/\//, '')}${t.updated_by_name ? html`<br>Last changed by ${firstName(t.updated_by_name)} · ${ago(t.updated_at)}` : ''}` : (parent ? 'Add its planner page to open it' : 'Not ready yet')}</span></span>
       ${t.has_page ? html`<span class="trip-go" aria-hidden="true">›</span>` : ''}
     </a>
     ${manage && parent ? html`<div class="row trip-actions">
       <label class="btn small">${I('file-text', { size: 16 })} ${t.has_page ? 'Replace page' : 'Add planner page'}<input type="file" accept=".html,.htm,text/html" data-trip-page="${t.id}" hidden></label>
-      ${t.has_page ? html`<button type="button" class="btn small" data-trip-import="${t.id}">Import settings</button>` : ''}
+      ${t.has_page ? html`<button type="button" class="btn small" data-trip-copy="${tripLink(t)}">${I('copy', { size: 16 })} Copy link</button><button type="button" class="btn small" data-trip-import="${t.id}">Import settings</button>` : ''}
       <button type="button" class="btn small" data-trip-rename="${t.id}">Rename</button>
       <button type="button" class="btn small danger" data-trip-delete="${t.id}">Delete</button>
     </div>` : ''}
@@ -546,8 +534,13 @@ async function viewTrips() {
           <div class="field grow"><label for="trip-name">Trip name</label><input id="trip-name" maxlength="80" placeholder="e.g. Europe 2027" required></div>
           <button class="btn primary">Add trip</button>
         </form>
-        <p class="hint">Then add its planner page (an .html file, such as one Claude made for you). Everyone in the family opens it here with their Bank of Dad login and sees the same plan. Parents' changes are saved for everyone; kids can look, but their changes aren't saved.</p>
-      </section>` : html`<p class="hint">You can look at the plans and try things out, but only Mum and Dad's changes are saved.</p>`}`.s;
+        <p class="hint">Then add its planner page (an .html file, such as one Claude made for you).</p>
+      </section>
+      <section class="card"><h2>How the family opens a trip</h2>
+        <p>Each trip is its own app with its own link. Send the link to the family (<strong>Copy link</strong>). They sign in with their usual Bank of Dad username and password or PIN, and everyone sees the same plan.</p>
+        <p>To give it its own icon on an iPhone, open the link in Safari and tap <strong>Share → Add to Home Screen</strong>.</p>
+        <p class="hint">Parents' changes are saved for everyone. Kids can look and try things out, but their changes aren't saved.</p>
+      </section>` : ''}`.s;
     $('#trip-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       const name = $('#trip-name').value.trim();
@@ -567,6 +560,11 @@ async function viewTrips() {
     await busy(null, async () => { await PUT(`/api/trips/${inp.dataset.tripPage}/page`, { html: page }); toast('Planner page added'); await draw(); });
   });
   body.addEventListener('click', async (e) => {
+    const cp = e.target.closest('[data-trip-copy]');
+    if (cp) {
+      try { await navigator.clipboard.writeText(cp.dataset.tripCopy); toast('Link copied'); } catch { prompt('Copy this link', cp.dataset.tripCopy); }
+      return;
+    }
     const ren = e.target.closest('[data-trip-rename]');
     if (ren) {
       const m = modal(html`${modalHead('Rename trip')}<form id="tr-form" novalidate><div class="field"><label for="tr-name">Trip name</label><input id="tr-name" maxlength="80" required></div><button class="btn primary">Save</button></form>`.s);
@@ -610,11 +608,16 @@ function authShell(inner) {
     <p class="muted">Spend it. Snap it. Get it back.</p></div><div class="card">${inner}</div></div>`.s;
 }
 
+const tripNext = () => {
+  const n = new URLSearchParams(location.search).get('next') || '';
+  return /^\/trip\/\d+$/.test(n) ? n : '';
+};
+
 async function viewLogin() {
   const st = await GET('/api/status');
   if (st.needsSetup) { go('/setup'); return; }
   $('#main').innerHTML = authShell(html`
-    <h2>Log in</h2>
+    <h2>Log in</h2>${tripNext() ? html`<p class="muted">Use your Bank of Dad username and password or PIN to open your trip.</p>` : ''}
     <form id="login" class="stack" novalidate>
       <div class="field"><label for="u">Username</label><input id="u" name="username" autocomplete="username" autocapitalize="none" required></div>
       <div class="field"><label for="p">Password or PIN</label><input id="p" name="password" type="password" autocomplete="current-password" required></div>
@@ -631,6 +634,8 @@ async function viewLogin() {
         await POST('/api/login', { username: user, key: await loginKey(user, f.get('password')) });
         await loadMe();
         syncPush();
+        const next = tripNext();
+        if (next) { location.replace(next); return; }
         go('/');
       } catch (err) { $('#err').textContent = err.message; }
     });
@@ -1359,6 +1364,8 @@ async function viewFamily() {
         <p class="hint">Kids log in with their username and a PIN or password you set. Give them the link to this site — it works great on a phone (use “Add to Home Screen”).</p></section>
       <section class="card"><div class="row between"><h2>Parents</h2><button class="btn small" data-add="parent">${I('plus', { size: 16 })} Add a parent</button></div>
         <ul class="list members">${parents.map(memberRow)}</ul></section>
+      <section class="card"><div class="row between"><h2 class="with-ico">${I('plane')} Trips</h2><a class="btn small" href="#/trips">Manage trips</a></div>
+        <p class="muted">Holiday planners like Europe 2027. Each one is its own app with its own link, and the family signs in with their Bank of Dad login.</p></section>
       <section class="card"><h2>Settings</h2>
         <form id="fam-form"><div class="field"><label for="fam-name">Family name</label><input id="fam-name" name="name" value="${fam.name}" maxlength="80"></div>
           <div class="field"><label for="fam-cur">Home currency</label><select id="fam-cur" name="currency" ${raw(fam.has_claims ? 'disabled' : '')}>${state.currencies.map((c) => currencyOption(c, fam.currency))}</select>

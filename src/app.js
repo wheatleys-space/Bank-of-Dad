@@ -74,6 +74,7 @@ function timeZone(v, fallback) {
   try { new Intl.DateTimeFormat('en', { timeZone: tz }); } catch { throw bad('Unknown time zone'); }
   return tz;
 }
+const escHtml = (v) => String(v).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 const intId = (v) => (Number.isInteger(Number(v)) ? Number(v) : -1);
 
 /**
@@ -134,7 +135,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     if (own) c.res.headers.delete('X-Own-Policy');
   });
   app.use('/api/*', bodyLimit({ maxSize: 8 * 1024 * 1024, onError: (c) => c.json({ error: 'That upload is too big' }, 413) }));
-  app.use('/api/*', async (c, next) => {
+  const session = async (c, next) => {
     // Only accept JSON bodies on writes (blocks simple cross-site form posts).
     const type = c.req.header('content-type');
     if (['POST', 'PATCH', 'PUT', 'DELETE'].includes(c.req.method) && type && !/^application\/json\b/i.test(type)) {
@@ -149,7 +150,9 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
       FROM sessions s JOIN users u ON u.id = s.user_id JOIN families f ON f.id = u.family_id
       WHERE s.token = ? AND s.expires_at > ? AND u.active = 1`, token, new Date(now()).toISOString()) : null);
     await next();
-  });
+  };
+  app.use('/api/*', session);
+  app.use('/trip/*', session);
 
   const body = async (c) => {
     if (!c.req.header('content-type')) return {};
@@ -750,10 +753,28 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
 
   // The trip's page itself, for family members only. Its inline script gets a one-time nonce,
   // and its browser storage is swapped for the shared trip state (see public/trip-bridge.js).
-  app.get('/api/trips/:id/view', async (c) => {
-    if (!c.get('user')) return c.redirect('/#/login', 302);
+  // Old links from inside Bank of Dad.
+  app.get('/api/trips/:id/view', (c) => c.redirect(`/trip/${intId(c.req.param('id'))}`, 302));
+
+  // Each trip is its own little web app at /trip/:id, with its own name and Home Screen icon,
+  // signed in with the same Bank of Dad login (same site, so one sign-in covers both).
+  app.get('/trip/:id/manifest.webmanifest', async (c) => {
+    if (!c.get('user')) throw new HttpError(401, 'Please log in');
     const t = await tripOf(c);
-    if (!t.page_file) return c.redirect('/#/trips', 302);
+    return c.json({
+      id: `/trip/${t.id}`, name: t.name, short_name: t.name.slice(0, 20), start_url: `/trip/${t.id}`, scope: '/',
+      display: 'standalone', background_color: '#0d4a6b', theme_color: '#0d4a6b',
+      icons: [{ src: '/trip-icon-192.png', sizes: '192x192', type: 'image/png' }, { src: '/trip-icon-512.png', sizes: '512x512', type: 'image/png' }],
+    }, 200, { 'Content-Type': 'application/manifest+json', 'Cache-Control': 'no-store' });
+  });
+
+  app.get('/trip/:id', async (c) => {
+    if (!c.get('user')) {
+      const id = intId(c.req.param('id'));
+      return c.redirect(`/?next=${encodeURIComponent(`/trip/${id}`)}#/login`, 302);
+    }
+    const t = await tripOf(c);
+    if (!t.page_file) throw new HttpError(404, 'This trip has no planner page yet');
     const got = await receipts.get(t.page_file);
     if (!got) throw new HttpError(404, 'Trip page not found');
     let html = await new Response(got.body).text();
@@ -761,8 +782,12 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     html = html
       .replace(/\blocalStorage\b/g, '__tripStorage')
       .replace(/<script(?![^>]*\bsrc=)([^>]*)>/gi, `<script nonce="${nonce}"$1>`)
-      .replace(/<head([^>]*)>/i, `<head$1>\n<script src="/trip-bridge.js?v=1" data-trip="${t.id}"></script>`);
-    const csp = `default-src 'self'; script-src 'self' 'nonce-${nonce}'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; `
+      .replace(/<head([^>]*)>/i, `<head$1>\n<script src="/trip-bridge.js?v=2" data-trip="${t.id}"></script>
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="${escHtml(t.name)}"><meta name="theme-color" content="#0d4a6b">
+<link rel="apple-touch-icon" href="/trip-icon-180.png"><link rel="icon" href="/trip-icon-192.png">
+<link rel="manifest" href="/trip/${t.id}/manifest.webmanifest" crossorigin="use-credentials">`);
+    const csp = `default-src 'self'; manifest-src 'self'; script-src 'self' 'nonce-${nonce}'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; `
       + "font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
     return new Response(html, {
       headers: {

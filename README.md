@@ -72,7 +72,7 @@ The **Shop** button opens one shared shopping list for the whole family.
 
 ## Trips
 
-Holiday planners the whole family opens with their Bank of Dad login (Home → Trips, or the Trips card on Home).
+Holiday planners the whole family opens with their Bank of Dad login. Each trip is its own little app at `/trip/<id>`, with its own name and Home Screen icon and no Bank of Dad screens around it; parents manage trips from Family → Trips (add, upload the page, copy the link). Someone who isn't signed in gets the Bank of Dad login and then goes straight back to the trip.
 
 - A parent adds a trip and uploads its planner page: a self-contained `.html` file, such as a planner Claude made. The page is kept in the family's private storage (like receipt photos), never in this repository, and only logged-in family members can open it.
 - The page runs as it is, but its browser storage is swapped for the trip's shared saved state (`public/trip-bridge.js`), so everyone sees the same plan. Parents' changes are saved for everyone, merged setting by setting; kids can look and try things, but their changes aren't saved.

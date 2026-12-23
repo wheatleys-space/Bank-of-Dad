@@ -29,11 +29,11 @@
   let saving = false;
   let status = canEdit ? 'Saved' : 'View only';
 
-  function setStatus(text, tone) {
+  let setStatus = function setStatus(text, tone) {
     status = text;
     const el = document.getElementById('bod-trip-status');
     if (el) { el.textContent = text; el.dataset.tone = tone || ''; }
-  }
+  };
 
   async function flush() {
     timer = null;
@@ -89,28 +89,29 @@
   };
   window.__tripStorage = store;
 
-  // A slim bar back to Bank of Dad, with the save status.
-  function bar() {
+  // A small, quiet status pill: "View only" for kids, and a brief "Saved" after each save for parents.
+  let fade = null;
+  function pill() {
     const b = document.createElement('div');
-    b.id = 'bod-trip-bar';
+    b.id = 'bod-trip-status';
     b.setAttribute('role', 'status');
-    b.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:max(12px,env(safe-area-inset-bottom));z-index:2147483647;'
-      + 'display:flex;align-items:center;gap:10px;padding:6px 6px 6px 14px;border-radius:999px;background:#1f2147;color:#fff;'
-      + 'font:600 14px/1.2 system-ui,-apple-system,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.25);max-width:calc(100vw - 24px)';
-    const s = document.createElement('span');
-    s.id = 'bod-trip-status';
-    s.style.cssText = 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
-    s.textContent = loadError || (canEdit ? status : 'View only');
-    const a = document.createElement('a');
-    a.href = '/#/trips';
-    a.textContent = 'Bank of Dad';
-    a.style.cssText = 'flex:none;color:#1f2147;background:#fff;text-decoration:none;border-radius:999px;padding:8px 14px;font-weight:700';
-    b.append(s, a);
+    b.style.cssText = 'position:fixed;right:12px;bottom:max(12px,env(safe-area-inset-bottom));z-index:2147483647;padding:6px 12px;border-radius:999px;'
+      + 'background:rgba(19,33,43,.88);color:#fff;font:600 13px/1.2 system-ui,-apple-system,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.2);'
+      + 'transition:opacity .4s;pointer-events:none';
+    b.textContent = loadError || (canEdit ? '' : 'View only');
+    b.style.opacity = loadError || !canEdit ? '1' : '0';
+    if (loadError) b.style.background = '#b3261e';
     document.body.append(b);
-    const pad = document.createElement('div');
-    pad.style.height = '72px';
-    document.body.append(pad);
   }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bar);
-  else bar();
+  const shownStatus = setStatus;
+  setStatus = (text, tone) => {
+    shownStatus(text, tone);
+    const el = document.getElementById('bod-trip-status');
+    if (!el) return;
+    el.style.opacity = '1';
+    clearTimeout(fade);
+    if (tone === 'ok') fade = setTimeout(() => { el.style.opacity = '0'; }, 1500);
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', pill);
+  else pill();
 })();

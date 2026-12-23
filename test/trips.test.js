@@ -27,20 +27,29 @@ test('Trips: one shared plan, family only, parents edit and kids view', async (t
   assert.equal((await dad.put(`/api/trips/${trip.id}/page`, { html: PAGE })).status, 200);
 
   // The page is served to the family with its storage swapped for the shared plan and a nonce on its script.
-  const view = await kid.get(`/api/trips/${trip.id}/view`);
+  const view = await kid.get(`/trip/${trip.id}`);
   assert.equal(view.status, 200);
   assert.match(view.headers.get('content-type'), /text\/html/);
   assert.doesNotMatch(view.body, /localStorage/);
   assert.match(view.body, /__tripStorage\.getItem\('n'\)/);
-  assert.match(view.body, /<script src="\/trip-bridge\.js\?v=1" data-trip="\d+"><\/script>/);
+  assert.match(view.body, /<script src="\/trip-bridge\.js\?v=2" data-trip="\d+"><\/script>/);
+  assert.match(view.body, /<meta name="apple-mobile-web-app-title" content="Europe 2027">/);
+  assert.match(view.body, new RegExp(`<link rel="manifest" href="/trip/${trip.id}/manifest.webmanifest"`));
+  const man = await kid.get(`/trip/${trip.id}/manifest.webmanifest`);
+  assert.equal(man.status, 200);
+  assert.equal(JSON.parse(typeof man.body === 'string' ? man.body : JSON.stringify(man.body)).start_url, `/trip/${trip.id}`);
+  assert.equal((await client(app).get(`/trip/${trip.id}/manifest.webmanifest`)).status, 401);
+  // Old links still work.
+  assert.equal((await kid.get(`/api/trips/${trip.id}/view`)).headers.get('location'), `/trip/${trip.id}`);
   const nonce = /<script nonce="([\w-]+)">/.exec(view.body)[1];
   const csp = view.headers.get('content-security-policy');
   assert.match(csp, new RegExp(`'nonce-${nonce}'`));
   assert.doesNotMatch(csp, /unsafe-eval/);
 
   // Not without logging in (sent to the login page), and not for another family.
-  const anon = await client(app).get(`/api/trips/${trip.id}/view`);
+  const anon = await client(app).get(`/trip/${trip.id}`);
   assert.equal(anon.status, 302);
+  assert.equal(anon.headers.get('location'), `/?next=%2Ftrip%2F${trip.id}#/login`);
   assert.equal((await client(app).get(`/api/trips/${trip.id}/state`)).status, 401);
 
   // Saves merge by key, so Dad and Mel don't undo each other.
