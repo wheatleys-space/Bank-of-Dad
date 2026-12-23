@@ -1553,7 +1553,7 @@ async function drawCabana(box) {
     if (!k) return '';
     const held = part === 'pm' && k.morning_only;
     return html`<span class="half ${part} ${personColour(k.user_id)} ${held ? 'held' : 'on'}"></span>
-      <span class="half-av ${part}">${av(k.user_id, 20)}</span>`;
+      <span class="half-ini ${part} ${held ? 'held' : ''}" aria-hidden="true">${firstName(k.user_name).charAt(0)}</span>`;
   };
   const halfText = (k, part) => (!k ? 'free' : part === 'pm' && k.morning_only ? `held for ${k.user_name}, nobody in` : k.user_name);
   const calendar = () => {
@@ -1569,22 +1569,34 @@ async function drawCabana(box) {
       const past = iso < todayISO();
       const label = `${fmtDay(iso)}. Morning: ${halfText(am, 'am')}. Evening: ${halfText(pm, 'pm')}.`;
       const inner = html`${half(am, 'am')}${half(pm, 'pm')}${am || pm ? html`<span class="diag"></span>` : ''}<span class="d">${d}</span>`;
-      cells.push(pm || past
-        ? html`<div class="cal-cell ${past ? 'past' : ''} ${iso === todayISO() ? 'today' : ''}" data-iso="${iso}" role="img" aria-label="${label}" title="${label}">${inner}</div>`
-        : html`<button type="button" class="cal-cell free ${iso === todayISO() ? 'today' : ''}" data-day="${iso}" data-iso="${iso}" aria-label="${label} Tap to book this night." title="${label}">${inner}</button>`);
+      const cls = `${past ? 'past' : ''} ${iso === todayISO() ? 'today' : ''}`;
+      cells.push(am || pm
+        ? html`<button type="button" class="cal-cell booked ${cls}" data-show="${iso}" data-iso="${iso}" aria-label="${label} Tap to see the booking.">${inner}</button>`
+        : past
+          ? html`<div class="cal-cell ${cls}" data-iso="${iso}" role="img" aria-label="${label}">${inner}</div>`
+          : html`<button type="button" class="cal-cell free ${cls}" data-day="${iso}" data-iso="${iso}" aria-label="${label} Tap to book this night.">${inner}</button>`);
     }
     return html`<div class="cal-head"><button type="button" class="btn small icon-only" data-month="-1" aria-label="Previous month">‹</button>
         <h3>${first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</h3>
         <button type="button" class="btn small icon-only" data-month="1" aria-label="Next month">›</button></div>
       <div class="cal">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => html`<div class="cal-dow">${d}</div>`)}${cells}</div>
+      ${monthPeople().length ? html`<div class="cal-people">${monthPeople().map((k) => html`<span class="person-chip ${personColour(k.user_id)}"><span class="dot">${firstName(k.user_name).charAt(0)}</span>${firstName(k.user_name)}</span>`)}</div>` : ''}
       <div class="cal-key">
         <span><span class="key-cell"><span class="half am who-1 on"></span></span>Morning, until ${hourName(times.check_out)}</span>
         <span><span class="key-cell"><span class="half pm who-1 on"></span></span>Evening, from ${hourName(times.check_in)}</span>
         <span><span class="key-cell"><span class="half pm who-1 held"></span></span>Held, nobody in (morning use)</span>
       </div>
       <p class="cal-picked hidden" id="cal-picked" role="status"></p>
-      <p class="hint">A night fills the evening you book and the next morning. Tap a free evening to start a booking.</p>`;
+      <p class="hint">A night fills the evening you book and the next morning. Tap a booked day to see who has it, or a free day to start a booking.</p>`;
   };
+  // Everyone with a booking showing this month, for the colour key.
+  function monthPeople() {
+    const seen = new Map();
+    const first = `${month}-01`;
+    const last = `${month}-31`;
+    for (const k of bookings) if (k.start_date <= last && addDays(k.end_date, 1) >= first && !seen.has(k.user_id)) seen.set(k.user_id, k);
+    return [...seen.values()];
+  }
 
   box.innerHTML = html`
     <div class="grid grid-2">
@@ -1662,10 +1674,14 @@ async function drawCabana(box) {
       showNights();
       return;
     }
+    const show = e.target.closest('[data-show]');
+    if (show) { showDay(show.dataset.show); return; }
     const day = e.target.closest('[data-day]');
-    if (day) {
+    if (day) pickNight(day.dataset.day);
+  });
+  function pickNight(night) {
+    {
       // First tap picks the first night; a later night extends the stay to include it.
-      const night = day.dataset.day;
       const oneNight = from.value && to.value === addDays(from.value, 1);
       if (from.value && oneNight && night > from.value) to.value = addDays(night, 1);
       else { from.value = night; to.value = addDays(night, 1); }
@@ -1673,7 +1689,33 @@ async function drawCabana(box) {
       // Stay put: no scrolling and no keyboard popping up. The chosen nights light up instead.
       showNights();
     }
-  });
+  }
+  // The bookings on a day: who has the morning and who has the evening, with the details.
+  function showDay(iso) {
+    const am = byDay.get(addDays(iso, -1));
+    const pm = byDay.get(iso);
+    const list = [...new Set([am, pm].filter(Boolean))];
+    const part = (k) => (k === am && k === pm ? 'Morning and evening' : k === am ? 'Morning' : k.morning_only ? 'Evening held (nobody in)' : 'Evening');
+    const m = modal(html`${modalHead(fmtDay(iso))}
+      <ul class="day-bookings">${list.map((k) => html`<li class="${personColour(k.user_id)}">
+        <div class="who">${av(k.user_id, 52)}<div><strong>${k.user_name}</strong><span class="muted small">${part(k)}</span></div></div>
+        <p class="when">${k.morning_only
+          ? html`${I('sun', { size: 16 })} Morning use: ${k.nights === 1 ? '' : `${k.nights} mornings to `}${fmtDay(k.check_out_at)}, until ${clockName(k.check_out_at.slice(11))}<br><span class="muted small">The night before is held so nobody sleeps there.</span>`
+          : html`${I('moon', { size: 16 })} ${stay(k)} · ${k.nights} night${k.nights === 1 ? '' : 's'}`}</p>
+        ${k.note ? html`<p class="muted">${k.note}</p>` : ''}${lateLine(k)}
+        ${canCancel(k) ? html`<button class="btn small danger" data-modal-cancel="${k.id}">Cancel booking</button>` : ''}
+      </li>`)}</ul>
+      ${!pm && iso >= todayISO() ? html`<button class="btn primary" data-modal-book="${iso}">Book from this evening</button>` : ''}`.s);
+    m.root.addEventListener('click', async (e) => {
+      const book = e.target.closest('[data-modal-book]');
+      if (book) { m.close(); pickNight(book.dataset.modalBook); return; }
+      const cancel = e.target.closest('[data-modal-cancel]');
+      if (cancel && await confirmBox('Cancel this Cabana booking?', { ok: 'Cancel booking', danger: true })) {
+        await busy(cancel, async () => { await POST(`/api/cabana/${cancel.dataset.modalCancel}/cancel`); m.close(); toast('Booking cancelled'); render(); });
+      }
+    });
+  }
+
   $('#cab-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = Object.fromEntries(new FormData(e.target));
