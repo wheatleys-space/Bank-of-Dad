@@ -18,7 +18,8 @@ const kvReceipts = (kv) => ({
 const getApp = (env) => (instance ??= createApp({ db: env.DB, receipts: kvReceipts(env.RECEIPTS), env }));
 
 const STATIC_HEADERS = { ...SECURITY_HEADERS };
-const longCache = (path) => path.startsWith('/vendor/') || /\.(png|svg)$/.test(path);
+// App icons stay short-lived so a new logo reaches phones; other images and vendor files keep a week.
+const longCache = (path) => path.startsWith('/vendor/') || (/\.(png|svg)$/.test(path) && !/^\/(icon|apple-touch-icon|logo)/.test(path));
 
 /**
  * Used when deployed with scripts/deploy-direct.js: the site's files live in the SITE KV namespace
