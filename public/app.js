@@ -1506,6 +1506,7 @@ async function drawCabana(box) {
   const byDay = new Map();
   for (const k of bookings) for (let d = k.start_date; d <= k.end_date; d = addDays(d, 1)) byDay.set(d, k);
   let month = (state.cabanaMonth ||= todayISO().slice(0, 7));
+  let showPast = false;
   const upcoming = bookings.filter((k) => k.end_date >= todayISO());
   const canCancel = (k) => parent || k.user_id === state.me.id || k.created_by === state.me.id;
   const times = state.me.family.cabana || { check_in: 18, check_out: 8 };
@@ -1521,49 +1522,53 @@ async function drawCabana(box) {
     return html`<span class="meta late no">${I('x', { size: 13 })} Late checkout at ${t} not approved${k.late_note ? ` · “${k.late_note}”` : ''}</span>`;
   };
 
-  // Each square is a day: the top-left half is its morning (until check-out), the bottom-right half its evening (from check-in).
-  // A night fills the evening it starts and the next morning. "Morning use" holds the evening without anyone in it.
-  const half = (k, part) => {
-    if (!k) return '';
+  // One row per day, down the page. Each row has the morning on top (until check-out) and the evening below (from check-in),
+  // so a night runs straight down from one day's evening into the next day's morning.
+  // "Morning use" holds the evening (striped, nobody in) and only the morning is occupied.
+  const strip = (k, part, iso) => {
+    const lbl = part === 'am' ? html`${I('sun', { size: 14 })} Morning` : html`${I('moon', { size: 14 })} Evening`;
+    if (!k) {
+      const bookable = part === 'pm' && iso >= todayISO();
+      return bookable
+        ? html`<button type="button" class="strip ${part} free" data-day="${iso}" aria-label="${fmtDay(iso)} evening is free. Tap to book this night."><span class="when">${lbl}</span><span class="who muted">Tap to book</span></button>`
+        : html`<div class="strip ${part} free"><span class="when">${lbl}</span><span class="who muted">Free</span></div>`;
+    }
     const held = part === 'pm' && k.morning_only;
-    return html`<span class="half ${part} ${personColour(k.user_id)} ${held ? 'held' : 'on'}"></span>
-      <span class="half-av ${part}">${av(k.user_id, 17)}</span>`;
+    const late = part === 'am' && k.late_status === 'approved' && k.late_checkout ? ` · till ${clockName(k.late_checkout)}` : '';
+    return html`<div class="strip ${part} ${personColour(k.user_id)} ${held ? 'held' : 'on'}">
+      <span class="when">${lbl}</span>
+      <span class="who">${av(k.user_id, 22)} <span>${held ? html`${k.user_name} · held` : html`${k.user_name}${late}`}</span></span></div>`;
   };
-  const halfText = (k, part) => (!k ? 'free' : part === 'pm' && k.morning_only ? `held for ${k.user_name}, nobody in` : k.user_name);
   const calendar = () => {
     const first = new Date(`${month}-01T12:00:00`);
-    const startPad = (first.getDay() + 6) % 7; // weeks start on Monday
     const days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
-    const cells = [];
-    for (let i = 0; i < startPad; i++) cells.push(html`<div class="cal-cell empty"></div>`);
-    for (let d = 1; d <= days; d++) {
+    const rows = [];
+    // In the current month, days already gone are folded away so the list starts at today.
+    const gone = month === todayISO().slice(0, 7) && !showPast ? Number(todayISO().slice(8)) - 1 : 0;
+    for (let d = gone + 1; d <= days; d++) {
       const iso = `${month}-${String(d).padStart(2, '0')}`;
-      const pm = byDay.get(iso);
-      const am = byDay.get(addDays(iso, -1));
+      const date = new Date(`${iso}T12:00:00`);
       const past = iso < todayISO();
-      const label = `${fmtDay(iso)}. Morning: ${halfText(am, 'am')}. Evening: ${halfText(pm, 'pm')}.`;
-      const inner = html`${half(am, 'am')}${half(pm, 'pm')}<span class="d">${d}</span>`;
-      cells.push(pm || past
-        ? html`<div class="cal-cell ${past ? 'past' : ''} ${iso === todayISO() ? 'today' : ''}" data-iso="${iso}" role="img" aria-label="${label}" title="${label}">${inner}</div>`
-        : html`<button type="button" class="cal-cell free ${iso === todayISO() ? 'today' : ''}" data-day="${iso}" data-iso="${iso}" aria-label="${label} Tap to book this night." title="${label}">${inner}</button>`);
+      const isToday = iso === todayISO();
+      const weekend = date.getDay() === 0 || date.getDay() === 6;
+      rows.push(html`<li class="day-row ${past ? 'past' : ''} ${isToday ? 'today' : ''} ${weekend ? 'weekend' : ''}" data-iso="${iso}">
+        <div class="day-date"><span class="dow">${date.toLocaleDateString(undefined, { weekday: 'short' })}</span><span class="num">${d}</span>${isToday ? html`<span class="tag">Today</span>` : ''}</div>
+        <div class="day-strips">${strip(byDay.get(addDays(iso, -1)), 'am', iso)}${strip(byDay.get(iso), 'pm', iso)}</div>
+      </li>`);
     }
     return html`<div class="cal-head"><button type="button" class="btn small icon-only" data-month="-1" aria-label="Previous month">‹</button>
         <h3>${first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</h3>
-        <button type="button" class="btn small icon-only" data-month="1" aria-label="Next month">›</button></div>
-      <div class="cal">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => html`<div class="cal-dow">${d}</div>`)}${cells}</div>
-      <div class="cal-key">
-        <span><span class="key-cell"><span class="half am who-1 on"></span></span>Morning, until ${hourName(times.check_out)}</span>
-        <span><span class="key-cell"><span class="half pm who-1 on"></span></span>Evening, from ${hourName(times.check_in)}</span>
-        <span><span class="key-cell"><span class="half pm who-1 held"></span></span>Held, nobody in (morning use)</span>
-      </div>
-      <p class="cal-picked hidden" id="cal-picked" role="status"></p>
-      <p class="hint">A night fills the evening you book and the next morning. Tap a free evening to start a booking.</p>`;
+        <button type="button" class="btn small icon-only" data-month="1" aria-label="Next month">›</button>
+        <div class="cal-picked hidden" id="cal-picked" role="status"><span id="cal-picked-text"></span><a class="btn small primary" href="#cab-form-card" id="cal-picked-go">Book</a></div></div>
+      <p class="hint cal-hint">Evenings start at ${hourName(times.check_in)} and mornings end at ${hourName(times.check_out)}, so a night is an evening plus the next morning. Tap a free evening to pick it, then a later one to add more nights. Striped means held for morning use, with nobody in.</p>
+      ${gone ? html`<button type="button" class="btn small earlier" data-show-past>Show ${gone} earlier day${gone === 1 ? '' : 's'}</button>` : ''}
+      <ol class="day-list">${rows}</ol>`;
   };
 
   box.innerHTML = html`
-    <div class="grid grid-2">
-      <section class="card"><div id="cal-box">${calendar()}</div></section>
-      <section class="card"><h2>Book the Cabana</h2>
+    <section class="card cal-card"><div id="cal-box">${calendar()}</div></section>
+    <div class="grid grid-2 cab-below">
+      <section class="card" id="cab-form-card"><h2>Book the Cabana</h2>
         <p class="small muted">First come, first served. Check in from ${hourName(times.check_in)}, check out by ${hourName(times.check_out)} the next morning, unless a late checkout is approved.</p>
         <form id="cab-form" novalidate>
           ${parent ? html`<div class="field"><label for="cab-who">Who for</label><select id="cab-who" name="user_id">
@@ -1608,7 +1613,7 @@ async function drawCabana(box) {
     const text = n > 0 ? `${n} night${n === 1 ? '' : 's'}: ${fmtDay(from.value)}, ${hourName(times.check_in)} → ${fmtDay(to.value)}, ${hourName(times.check_out)}` : '';
     $('#cab-nights').textContent = text;
     // Light up the chosen evenings and mornings on the calendar.
-    $$('#cal-box [data-day], #cal-box .cal-cell').forEach((c) => c.classList.remove('pick-pm', 'pick-am'));
+    $$('#cal-box .day-row').forEach((c) => c.classList.remove('pick-pm', 'pick-am'));
     if (n > 0) {
       for (let d = from.value; d < to.value; d = addDays(d, 1)) {
         $(`#cal-box [data-iso="${d}"]`)?.classList.add('pick-pm');
@@ -1616,7 +1621,7 @@ async function drawCabana(box) {
       }
     }
     const sel = $('#cal-picked');
-    if (sel) { sel.textContent = text ? `Selected ${text}. Fill in the form below to book.` : ''; sel.classList.toggle('hidden', !text); }
+    if (sel) { $('#cal-picked-text').textContent = text; sel.classList.toggle('hidden', !text); }
   };
   from.addEventListener('change', () => {
     to.min = addDays(from.value, 1);
@@ -1626,7 +1631,22 @@ async function drawCabana(box) {
   to.addEventListener('change', showNights);
   $('#cab-late-on').addEventListener('change', (e) => $('#cab-late-field').classList.toggle('hidden', !e.target.checked));
   const calBox = $('#cal-box');
+  // Pin the month bar just under the app's own top bar.
+  const pin = () => document.documentElement.style.setProperty('--chrome-h', `${$('#chrome')?.offsetHeight || 0}px`);
+  pin();
+  window.addEventListener('resize', pin);
   calBox.addEventListener('click', (e) => {
+    if (e.target.closest('[data-show-past]')) {
+      showPast = true;
+      calBox.innerHTML = calendar().s;
+      showNights();
+      return;
+    }
+    if (e.target.closest('#cal-picked-go')) {
+      e.preventDefault();
+      $('#cab-form-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
     const nav = e.target.closest('[data-month]');
     if (nav) {
       const d = new Date(`${month}-15T12:00:00`);
