@@ -913,7 +913,7 @@ show();
  document.addEventListener('visibilitychange',async()=>{
   if(document.hidden||saving||timer&&st.textContent!=='Saved')return;
   const r=await sb.from('bod_trips').select('updated_at,updated_by').eq('id',row.id).single();
-  if(r.data&&r.data.updated_at!==lastSaved&&r.data.updated_by!==email)location.reload();
+  if(r.data&&r.data.updated_at!==lastSaved)location.reload();
  });
  window.addEventListener('beforeunload',e=>{if(st.textContent==='Unsaved'||st.textContent==='Saving…'){e.preventDefault();e.returnValue=''}});
 })();
