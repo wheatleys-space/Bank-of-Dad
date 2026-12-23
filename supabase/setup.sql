@@ -13,10 +13,13 @@ $$;
 create table if not exists public.bod_members (
   email      text primary key check (email = lower(email)),
   name       text not null,
-  role       text not null check (role in ('parent','kid')),
+  role       text not null check (role in ('parent','kid','family')),
   created_at timestamptz not null default now()
 );
 alter table public.bod_members enable row level security;
+-- Allow "family" (wider family who only use Trips) on existing installs too.
+alter table public.bod_members drop constraint if exists bod_members_role_check;
+alter table public.bod_members add constraint bod_members_role_check check (role in ('parent','kid','family'));
 
 create or replace function public.bod_my_role()
 returns text language sql stable security definer set search_path = public as $$
@@ -31,6 +34,12 @@ $$;
 create or replace function public.bod_is_member()
 returns boolean language sql stable security definer set search_path = public as $$
   select public.bod_my_role() is not null
+$$;
+
+-- Parents and kids: the household who use expenses, cabana and taxi.
+create or replace function public.bod_is_household()
+returns boolean language sql stable security definer set search_path = public as $$
+  select coalesce(public.bod_my_role() in ('parent','kid'), false)
 $$;
 
 -- The very first person to open the app becomes a parent.
@@ -75,7 +84,7 @@ create policy bod_expenses_select on public.bod_expenses for select to authentic
   using (public.bod_is_parent() or kid_email = public.bod_my_email());
 drop policy if exists bod_expenses_insert on public.bod_expenses;
 create policy bod_expenses_insert on public.bod_expenses for insert to authenticated
-  with check (public.bod_is_member() and kid_email = public.bod_my_email() and status = 'pending');
+  with check (public.bod_is_household() and kid_email = public.bod_my_email() and status = 'pending');
 drop policy if exists bod_expenses_update on public.bod_expenses;
 create policy bod_expenses_update on public.bod_expenses for update to authenticated
   using (public.bod_is_parent()) with check (public.bod_is_parent());
@@ -101,10 +110,10 @@ alter table public.bod_cabana enable row level security;
 
 drop policy if exists bod_cabana_select on public.bod_cabana;
 create policy bod_cabana_select on public.bod_cabana for select to authenticated
-  using (public.bod_is_member());
+  using (public.bod_is_household());
 drop policy if exists bod_cabana_insert on public.bod_cabana;
 create policy bod_cabana_insert on public.bod_cabana for insert to authenticated
-  with check (public.bod_is_member() and booked_by = public.bod_my_email()
+  with check (public.bod_is_household() and booked_by = public.bod_my_email()
               and (public.bod_is_parent() or status = 'pending'));
 drop policy if exists bod_cabana_update on public.bod_cabana;
 create policy bod_cabana_update on public.bod_cabana for update to authenticated
@@ -134,7 +143,7 @@ create policy bod_taxi_select on public.bod_taxi for select to authenticated
   using (public.bod_is_parent() or kid_email = public.bod_my_email());
 drop policy if exists bod_taxi_insert on public.bod_taxi;
 create policy bod_taxi_insert on public.bod_taxi for insert to authenticated
-  with check (public.bod_is_member() and kid_email = public.bod_my_email() and status = 'pending');
+  with check (public.bod_is_household() and kid_email = public.bod_my_email() and status = 'pending');
 drop policy if exists bod_taxi_update on public.bod_taxi;
 create policy bod_taxi_update on public.bod_taxi for update to authenticated
   using (public.bod_is_parent()) with check (public.bod_is_parent());
@@ -154,15 +163,44 @@ create policy bod_receipts_select on storage.objects for select to authenticated
          and (public.bod_is_parent() or (storage.foldername(name))[1] = public.bod_my_email()));
 drop policy if exists bod_receipts_insert on storage.objects;
 create policy bod_receipts_insert on storage.objects for insert to authenticated
-  with check (bucket_id = 'bod-receipts' and public.bod_is_member()
+  with check (bucket_id = 'bod-receipts' and public.bod_is_household()
               and (storage.foldername(name))[1] = public.bod_my_email());
 drop policy if exists bod_receipts_delete on storage.objects;
 create policy bod_receipts_delete on storage.objects for delete to authenticated
   using (bucket_id = 'bod-receipts'
          and (public.bod_is_parent() or (storage.foldername(name))[1] = public.bod_my_email()));
 
+-- ---------- Trips (holiday planner) ----------
+-- One row per trip. The planner's settings live in "data". Everyone in the family can see trips;
+-- parents, plus anyone listed in "editors", can change them.
+create table if not exists public.bod_trips (
+  id         uuid primary key default gen_random_uuid(),
+  name       text not null,
+  data       jsonb not null default '{}'::jsonb,
+  editors    text[] not null default '{}',
+  created_by text,
+  updated_by text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+alter table public.bod_trips enable row level security;
+
+drop policy if exists bod_trips_select on public.bod_trips;
+create policy bod_trips_select on public.bod_trips for select to authenticated
+  using (public.bod_is_member());
+drop policy if exists bod_trips_insert on public.bod_trips;
+create policy bod_trips_insert on public.bod_trips for insert to authenticated
+  with check (public.bod_is_parent());
+drop policy if exists bod_trips_update on public.bod_trips;
+create policy bod_trips_update on public.bod_trips for update to authenticated
+  using (public.bod_is_parent() or public.bod_my_email() = any(editors))
+  with check (public.bod_is_parent() or public.bod_my_email() = any(editors));
+drop policy if exists bod_trips_delete on public.bod_trips;
+create policy bod_trips_delete on public.bod_trips for delete to authenticated
+  using (public.bod_is_parent());
+
 grant execute on function public.bod_my_email(), public.bod_my_role(), public.bod_is_parent(),
-  public.bod_is_member(), public.bod_claim_first_parent(text) to authenticated;
+  public.bod_is_member(), public.bod_is_household(), public.bod_claim_first_parent(text) to authenticated;
 
 -- Let signed-in users reach these tables (the rules above still decide what each person sees).
-grant select, insert, update, delete on public.bod_members, public.bod_expenses, public.bod_cabana, public.bod_taxi to authenticated;
+grant select, insert, update, delete on public.bod_members, public.bod_expenses, public.bod_cabana, public.bod_taxi, public.bod_trips to authenticated;
