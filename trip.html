@@ -867,7 +867,7 @@ show();
  let q=sb.from('bod_trips').select('*').order('created_at').limit(1);
  if(params.get('id'))q=sb.from('bod_trips').select('*').eq('id',params.get('id')).limit(1);
  let {data:rows,error}=await q;
- if(error){msg(/bod_trips/.test(error.message)?'The trips table isn\u2019t set up yet. Run the latest <b>supabase/setup.sql</b> in Supabase, then reload.':'Couldn\u2019t load the trip: '+String(error.message).replace(/[<>&]/g,''));return}
+ if(error){const det=String((error.code?error.code+': ':'')+error.message).replace(/[<>&]/g,'');msg((/bod_trips/.test(error.message)?'The trips table isn\u2019t ready yet. Run the latest <b>supabase/setup.sql</b> in Supabase, then reload.':'Couldn\u2019t load the trip.')+'<br><br><small>Supabase says: '+det+'</small>');return}
  let row=rows&&rows[0];
  if(!row){
   if(role!=='parent'){msg('No trip has been set up yet. Ask Mum or Dad to open the trip planner first.');return}
