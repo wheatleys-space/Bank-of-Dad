@@ -168,6 +168,8 @@
     await loadMembers();
     state.me = state.members.find(m => m.email === state.session.user.email.toLowerCase());
     if (!state.me) return renderNotMember();
+    const next = new URLSearchParams(location.search).get("next");
+    if (next === "trip.html" || state.me.role === "family") { location.replace("trip.html"); return; }
     await loadAll();
     render();
   }
@@ -247,13 +249,14 @@
       taxi: isParent() ? d.taxi.filter(x => x.status === "pending").length : 0,
     };
     const tabs = [["money", "💸", "Expenses"], ["cabana", "🏕️", "Cabana"], ["taxi", "🚕", "Dad's Taxi"]];
+    tabs.push(["trips", "✈️", "Trips"]);
     if (isParent()) tabs.push(["family", "👪", "Family"]);
     $app.innerHTML = `
       <header><div><h1>Bank of Dad</h1><div class="who">Hi ${esc(state.me.name)}</div></div><button id="out">Sign out</button></header>
       <main id="view"></main>
       <nav>${tabs.map(([k, ic, l]) => `<button data-t="${k}" class="${state.tab === k ? "on" : ""}"><span class="ic">${ic}</span>${l}${pend[k] ? `<span class="badge">${pend[k]}</span>` : ""}</button>`).join("")}</nav>`;
     $app.querySelector("#out").onclick = () => sb.auth.signOut();
-    $app.querySelectorAll("nav button").forEach(b => b.onclick = () => { state.tab = b.dataset.t; render(); window.scrollTo(0, 0); });
+    $app.querySelectorAll("nav button").forEach(b => b.onclick = () => { if (b.dataset.t === "trips") { location.href = "trip.html"; return; } state.tab = b.dataset.t; render(); window.scrollTo(0, 0); });
     const view = $app.querySelector("#view");
     ({ money: viewMoney, cabana: viewCabana, taxi: viewTaxi, family: viewFamily })[state.tab](view);
   }
@@ -504,14 +507,14 @@
   // ---------- family ----------
   function viewFamily(v) {
     v.innerHTML = `<h2>Family</h2><div class="card">${state.members.map(m => `<div class="item between" data-e="${esc(m.email)}">
-        <div><b>${esc(m.name)}</b><div class="muted small">${esc(m.email)} · ${m.role === "parent" ? "Parent" : "Kid"}</div></div>
+        <div><b>${esc(m.name)}</b><div class="muted small">${esc(m.email)} · ${m.role === "parent" ? "Parent" : m.role === "family" ? "Family (trips only)" : "Kid"}</div></div>
         ${m.email !== state.me.email ? `<button class="ghost" data-act="rm">Remove</button>` : `<button class="ghost" data-act="rename">Rename</button>`}</div>`).join("")}</div>
       <h2>Add someone</h2><div class="card"><form id="f">
         <label>Name</label><input name="name" required maxlength="40">
         <label>Email</label><input name="email" type="email" required>
-        <label>Role</label><select name="role"><option value="kid">Kid</option><option value="parent">Parent</option></select>
+        <label>Role</label><select name="role"><option value="kid">Kid</option><option value="parent">Parent</option><option value="family">Wider family (trips only)</option></select>
         <button class="primary" type="submit">Add to family</button></form>
-        <p class="muted small">Once added, they open the app and choose <b>Create account</b> with this email.</p></div>`;
+        <p class="muted small">Once added, they open the app and choose <b>Create account</b> with this email. Wider family only see the Trips planner.</p></div>`;
     v.querySelector("#f").onsubmit = async e => {
       e.preventDefault();
       const fd = new FormData(e.target);
