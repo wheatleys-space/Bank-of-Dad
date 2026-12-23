@@ -841,11 +841,30 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     if (me.role === 'child') { where.push('t.child_id = ?'); args.push(me.id); }
     const scope = c.req.query('scope') || 'upcoming';
     const cutoff = nowLocal(me);
+    // A trip is finished once its return (or pick-up) time has gone; an ASAP lift counts as on its way for 2 hours.
+    // Waiting requests stay "coming up" for the rest of the day so a parent can still answer them.
+    const ends = "CASE WHEN t.asap = 1 AND t.return_at IS NULL THEN strftime('%Y-%m-%dT%H:%M', t.pickup_at, '+2 hours') ELSE COALESCE(t.return_at, t.pickup_at) END";
+    const live = `(${ends} >= ? OR (t.status = 'pending' AND t.pickup_at >= ?))`;
     if (scope === 'pending') { where.push("t.status = 'pending'", 't.pickup_at >= ?'); args.push(cutoff.slice(0, 10)); }
-    else if (scope === 'past') { where.push('t.pickup_at < ?'); args.push(cutoff.slice(0, 10)); }
-    else { where.push('t.pickup_at >= ?'); args.push(cutoff.slice(0, 10)); }
-    const rows = await all(`${taxiSelect} WHERE ${where.join(' AND ')} ORDER BY t.pickup_at ${scope === 'past' ? 'DESC' : 'ASC'} LIMIT 200`, ...args);
+    else if (scope === 'past') { where.push(`NOT ${live}`); args.push(cutoff, cutoff.slice(0, 10)); }
+    else if (scope === 'done') {
+      // Finished in the last 7 days and not cleared; older trips drop off by themselves.
+      const weekAgo = new Date(Date.parse(`${cutoff.slice(0, 10)}T00:00:00Z`) - 7 * 864e5).toISOString().slice(0, 10);
+      where.push(`NOT ${live}`, `${ends} >= ?`, 't.cleared_at IS NULL'); args.push(cutoff, cutoff.slice(0, 10), weekAgo);
+    } else { where.push(live); args.push(cutoff, cutoff.slice(0, 10)); }
+    const newest = scope === 'past' || scope === 'done';
+    const rows = await all(`${taxiSelect} WHERE ${where.join(' AND ')} ORDER BY t.pickup_at ${newest ? 'DESC' : 'ASC'} LIMIT 200`, ...args);
     return c.json(rows.map(shapeTaxi));
+  });
+
+  // Parents tidy away finished trips (like clearing ticked shopping).
+  app.post('/api/taxi/clear-done', requireParent, async (c) => {
+    const me = c.get('user');
+    const cutoff = nowLocal(me);
+    const ends = "CASE WHEN asap = 1 AND return_at IS NULL THEN strftime('%Y-%m-%dT%H:%M', pickup_at, '+2 hours') ELSE COALESCE(return_at, pickup_at) END";
+    const r = await run(`UPDATE taxi_bookings SET cleared_at = datetime('now') WHERE family_id = ? AND cleared_at IS NULL
+      AND ${ends} < ? AND NOT (status = 'pending' AND pickup_at >= ?)`, me.family_id, cutoff, cutoff.slice(0, 10));
+    return c.json({ cleared: r.meta.changes });
   });
 
   app.post('/api/taxi', requireUser, async (c) => {

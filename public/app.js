@@ -1391,22 +1391,35 @@ async function drawCalendarLink(box) {
 
 async function drawTaxi(box) {
   const parent = state.me.role === 'parent';
-  const [upcoming, past] = await Promise.all([GET('/api/taxi?scope=upcoming'), GET('/api/taxi?scope=past')]);
+  const [upcoming, done] = await Promise.all([GET('/api/taxi?scope=upcoming'), GET('/api/taxi?scope=done')]);
   const kids = parent ? (state.children || []).filter((k) => k.active) : [];
-  const item = (t) => {
+  const dayWord = (iso) => {
+    const d = iso.slice(0, 10);
+    if (d === todayISO()) return 'Today';
+    if (d === addDays(todayISO(), 1)) return 'Tomorrow';
+    if (d === addDays(todayISO(), -1)) return 'Yesterday';
+    return fmtDay(d);
+  };
+  const when = (t) => (t.asap ? html`<b class="asap">${I('zap', { size: 13 })} ASAP</b>` : html`${dayWord(t.pickup_at)} ${fmtTime(t.pickup_at)}`);
+  // One compact line per trip; tap it to see notes and the buttons.
+  const trip = (t, { quick = true } = {}) => {
     const mine = !parent && t.child_id === state.me.id;
     const canCancel = parent ? t.status === 'confirmed' : mine && ['pending', 'confirmed'].includes(t.status);
-    return html`<li class="booking">${parent ? html`<span class="lead">${av(t.child_id, 42)}</span>` : html`<span class="emoji">${I('car-taxi-front')}</span>`}
-      <div class="main"><span class="title">${t.from_place} ${I('arrow-right', { size: 15, cls: 'arrow' })} ${t.to_place}</span>
-        <span class="meta">${t.asap ? html`<b class="asap">${I('zap', { size: 13 })} ASAP</b> · asked ${fmtDay(t.pickup_at)}, ${fmtTime(t.pickup_at)}` : `${fmtDay(t.pickup_at)} · ${fmtTime(t.pickup_at)}`}${t.return_at ? ` · back ${fmtTime(t.return_at)}` : ''}${parent ? ` · ${t.child_name}` : ''}</span>
+    const answer = parent && t.status === 'pending';
+    const extra = t.notes || t.decision_note || t.return_at || (t.status === 'cancelled' && t.cancelled_by_name) || canCancel || t.asap;
+    const line = html`<span class="trip-av">${parent ? av(t.child_id, 28) : html`<span class="trip-ico">${I('car-taxi-front', { size: 16 })}</span>`}</span>
+      <span class="trip-when">${when(t)}</span>
+      <span class="trip-route">${t.from_place} ${I('arrow-right', { size: 13, cls: 'arrow' })} ${t.to_place}${t.return_at ? html` <span class="muted">&amp; back</span>` : ''}</span>
+      ${answer && quick ? html`<span class="trip-quick"><button class="btn tiny primary icon-only" data-confirm="${t.id}" aria-label="Confirm lift for ${t.child_name}">${I('check', { size: 16 })}</button><button class="btn tiny icon-only" data-decline="${t.id}" aria-label="Decline lift for ${t.child_name}">${I('x', { size: 16 })}</button></span>` : !quick && t.status === 'confirmed' ? html`<span class="pill paid">${I('check', { size: 13 })} Done</span>` : taxiPill(t.status)}`;
+    if (!extra) return html`<li class="trip ${t.status}"><div class="trip-line">${line}</div></li>`;
+    return html`<li class="trip ${t.status}"><details><summary class="trip-line">${line}</summary>
+      <div class="trip-more">
+        <span class="meta">${parent ? `${t.child_name} · ` : ''}${t.asap ? `ASAP, asked ${dayWord(t.pickup_at)} ${fmtTime(t.pickup_at)}` : `${fmtDay(t.pickup_at)}, ${fmtTime(t.pickup_at)}`}${t.return_at ? ` · back ${fmtTime(t.return_at)}` : ''}</span>
         ${t.notes ? html`<span class="meta with-ico">${I('sticky-note', { size: 13 })} ${t.notes}</span>` : ''}
         ${t.decision_note ? html`<span class="meta with-ico">${I('message-circle', { size: 13 })} ${t.decided_by_name}: “${t.decision_note}”</span>` : ''}
-        ${t.status === 'cancelled' && t.cancelled_by_name ? html`<span class="meta">Cancelled by ${t.cancelled_by_name}</span>` : ''}</div>
-      <div class="side">${taxiPill(t.status)}</div>
-      ${(parent && t.status === 'pending') || canCancel ? html`<div class="row actions">
-          ${parent && t.status === 'pending' ? html`<button class="btn small primary" data-confirm="${t.id}">${I('check', { size: 16 })} Confirm</button><button class="btn small" data-decline="${t.id}">${I('x', { size: 16 })} Decline</button>` : ''}
-          ${canCancel ? html`<button class="btn small danger" data-cancel="${t.id}">Cancel</button>` : ''}
-        </div>` : ''}</li>`;
+        ${t.status === 'cancelled' && t.cancelled_by_name ? html`<span class="meta">Cancelled by ${t.cancelled_by_name}</span>` : ''}
+        ${canCancel ? html`<div class="row actions"><button class="btn small danger" data-cancel="${t.id}">Cancel lift</button></div>` : ''}
+      </div></details></li>`;
   };
   // Suggest the next whole hour; late at night, suggest 8am tomorrow instead.
   const later = new Date(Date.now() + 60 * 6e4);
@@ -1415,8 +1428,13 @@ async function drawTaxi(box) {
     later.setHours(8);
   }
   const startDay = isoOf(later);
+  const waiting = upcoming.filter((t) => t.status === 'pending').length;
   box.innerHTML = html`
-    <div class="grid grid-2">
+    <section class="card trips-card">
+      <div class="trips-head"><h2>Coming up</h2>${upcoming.length ? html`<span class="muted small">${upcoming.length} trip${upcoming.length === 1 ? '' : 's'}${waiting ? ` · ${waiting} waiting` : ''}</span>` : ''}</div>
+      ${upcoming.length ? html`<ul class="trips">${upcoming.map((t) => trip(t))}</ul>` : html`<p class="muted small trips-empty">No lifts booked.</p>`}
+    </section>
+    <div class="grid grid-2 taxi-below">
       <section class="card"><h2>${parent ? 'Book a lift' : 'Ask Dad for a lift'}</h2>
         <form id="taxi-form" novalidate>
           ${parent ? html`<div class="field"><label for="tx-kid">Who for</label><select id="tx-kid" name="child_id" required>
@@ -1438,9 +1456,10 @@ async function drawTaxi(box) {
           <p class="error-text" id="tx-err"></p>
           <button class="btn primary">${parent ? 'Book it' : 'Send request'}</button>
         </form></section>
-      <section class="card"><h2>Coming up</h2>
-        ${upcoming.length ? html`<ul class="list bookings">${upcoming.map(item)}</ul>` : html`<div class="empty">${emptyBlock('car-taxi-front', 'No lifts booked.')}</div>`}
-        ${past.length ? html`<details class="table-view"><summary>Earlier lifts (${past.length})</summary><ul class="list bookings">${past.map(item)}</ul></details>` : ''}
+      <section class="card trips-card done-card">
+        <div class="trips-head"><h2>Done this week</h2>${parent && done.length ? html`<button class="btn small" data-clear-trips>${I('trash-2', { size: 15 })} Clear trips</button>` : ''}</div>
+        ${done.length ? html`<ul class="trips">${done.map((t) => trip(t, { quick: false }))}</ul>
+          <p class="hint">Trips drop off this list a week after they happen.</p>` : html`<p class="muted small trips-empty">Finished trips from the last week show here.</p>`}
       </section>
     </div>`.s;
   if (parent && !kids.length) $('#taxi-form').innerHTML = html`<p class="muted">Add a child on the Family page first.</p>`.s;
@@ -1477,8 +1496,15 @@ async function drawTaxi(box) {
     });
   });
   box.addEventListener('click', async (e) => {
-    const btn = e.target.closest('[data-confirm], [data-decline], [data-cancel]');
+    const btn = e.target.closest('[data-confirm], [data-decline], [data-cancel], [data-clear-trips]');
     if (!btn) return;
+    e.preventDefault(); // buttons inside a trip line shouldn't also open it
+    if (btn.hasAttribute('data-clear-trips')) {
+      if (await confirmBox('Clear the finished trips?', { ok: 'Clear trips' })) {
+        await busy(btn, async () => { const r = await POST('/api/taxi/clear-done'); toast(`Cleared ${r.cleared} trip${r.cleared === 1 ? '' : 's'}`); render(); });
+      }
+      return;
+    }
     if (btn.dataset.confirm) await busy(btn, async () => { await POST(`/api/taxi/${btn.dataset.confirm}/decision`, { decision: 'confirm' }); toast('Lift confirmed'); render(); });
     if (btn.dataset.decline) {
       const m = modal(html`${modalHead('Decline this lift?')}

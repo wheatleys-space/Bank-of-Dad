@@ -606,3 +606,35 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 #cab-form-card { scroll-margin-top: calc(var(--chrome-h, 0px) + 12px); }
 .cal-card .earlier { margin: 0 0 .6rem; width: 100%; justify-content: center; }
 .strip .when { display: inline-flex; align-items: center; gap: .3rem; }
+
+/* ---------- compact trips (Taxi) ---------- */
+.trips-card { padding: .8rem 1rem; }
+.trips-card + .grid, .taxi-below { margin-top: 1rem; }
+.trips-head { display: flex; align-items: center; justify-content: space-between; gap: .6rem; margin-bottom: .4rem; }
+.trips-head h2 { margin: 0; font-size: 1.05rem; }
+.trips-empty { margin: .2rem 0; }
+.trips { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.trip { border-radius: 12px; background: var(--surface-2); }
+.trip details > summary { list-style: none; cursor: pointer; }
+.trip details > summary::-webkit-details-marker { display: none; }
+.trip-line { display: grid; grid-template-columns: auto auto 1fr auto; align-items: center; gap: .55rem; padding: .4rem .55rem; min-height: 2.6rem; }
+.trip-av { line-height: 0; }
+.trip-ico { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--brand-soft); color: var(--brand); }
+.trip-when { font-weight: 800; font-size: .86rem; white-space: nowrap; }
+.trip-route { font-size: .88rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.trip-route .arrow { vertical-align: -2px; color: var(--ink-2); }
+.trip .pill { font-size: .72rem; padding: .15rem .5rem; }
+.trip-quick { display: inline-flex; gap: 4px; }
+.btn.tiny { min-height: 2rem; min-width: 2rem; padding: 0 .45rem; border-radius: 999px; }
+.trip-more { display: grid; gap: .25rem; padding: 0 .7rem .6rem calc(28px + 1.1rem); }
+.trip-more .actions { margin-top: .3rem; }
+.trip details[open] { background: var(--surface); }
+.trip:has(details[open]) { box-shadow: inset 0 0 0 1.5px var(--line); background: var(--surface); }
+.trip.declined .trip-route, .trip.cancelled .trip-route { text-decoration: line-through; color: var(--ink-2); }
+.done-card .trip { opacity: .85; }
+.trip-line { grid-template-columns: auto 1fr auto; grid-template-areas: "av when side" "av route side"; row-gap: 0; column-gap: .6rem; padding: .45rem .6rem; }
+.trip-av { grid-area: av; }
+.trip-when { grid-area: when; font-size: .82rem; }
+.trip-route { grid-area: route; white-space: normal; overflow: visible; font-size: .9rem; font-weight: 600; line-height: 1.3; }
+.trip-line > .pill, .trip-quick { grid-area: side; }
+.trip-more { padding-left: calc(28px + 1.2rem); }
