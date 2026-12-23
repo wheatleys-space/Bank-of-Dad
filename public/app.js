@@ -467,7 +467,7 @@ async function viewHome() {
     tile('/payments', 'banknote', 'peach', money(bal?.paid || 0, true), 'Paid back so far'),
   ];
   const actions = parent
-    ? [['/new', 'receipt', 'Add expense'], ['/shopping', 'shopping-cart', 'Add to shopping'], ['/pay', 'hand-coins', 'Pay a kid'], ['/insights', 'chart-column', 'View stats']]
+    ? [['/new', 'receipt', 'Add expense'], ['/shopping', 'shopping-cart', 'Add to shopping'], ['/taxi', 'car-taxi-front', 'Book a taxi'], ['/cabana', 'tree-palm', 'Book the Cabana']]
     : [['/new', 'receipt', 'Add expense'], ['/shopping', 'shopping-cart', 'Add to shopping'], ['/taxi', 'car-taxi-front', 'Ask for a lift'], ['/cabana', 'tree-palm', 'Book the Cabana']];
   const others = state.people.filter((p) => p.id !== state.me.id);
   $('#main').innerHTML = html`
