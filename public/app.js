@@ -1,6 +1,6 @@
 import { columnChart, barChart, donutChart, swatch } from './charts.js';
 import { icon } from './icons.js';
-import { avatar, avatarName, isPhoto, PEOPLE_KEYS, ANIMAL_KEYS } from './avatars.js';
+import { avatar, avatarName, isPhoto, PHOTO_BGS, photoWithBg, photoBg, PEOPLE_KEYS, ANIMAL_KEYS } from './avatars.js';
 import { deriveKey, newCredential } from './kdf.js';
 
 // ---------------------------------------------------------------------------
@@ -1927,9 +1927,11 @@ function avatarGrid(selected, labelledBy, { photos = true } = {}) {
       ${raw(avatar(k, { size: 56 }))}<span>${avatarName(k)}</span></button>`;
   const group = (title, keys, extra = '') => html`<h3 class="avatar-group">${title}</h3>
     <div class="avatar-grid" role="group" aria-label="${title}">${keys.map(pick)}${extra}</div>`;
-  const photoGroup = photos ? group('Photo', isPhoto(selected) ? [selected] : [], html`<label class="avatar-pick upload-pick">
-      <span class="upload-ico">${I('camera', { size: 24 })}</span><span>Upload a photo</span>
-      <input type="file" accept="image/*" class="visually-hidden" data-photo-upload></label>`) : '';
+  const photoGroup = photos ? html`${group('Photo', isPhoto(selected) ? [selected] : [], html`<label class="avatar-pick upload-pick">
+      <span class="upload-ico">${I('camera', { size: 24 })}</span><span>${isPhoto(selected) ? 'New photo' : 'Upload a photo'}</span>
+      <input type="file" accept="image/*" class="visually-hidden" data-photo-upload></label>`)}
+    ${isPhoto(selected) ? html`<div class="bg-swatches" role="group" aria-label="Background colour"><span class="small muted">Background</span>
+      ${PHOTO_BGS.map((hex) => html`<button type="button" class="swatch sw-${hex}" data-pick="${photoWithBg(selected, hex)}" data-swatch aria-pressed="${photoBg(selected) === hex}" aria-label="Background colour ${hex}"></button>`)}</div>` : ''}` : '';
   return html`<div class="avatar-choices" aria-labelledby="${labelledBy}">${photoGroup}${group('People', PEOPLE_KEYS)}${group('Animals', ANIMAL_KEYS)}</div>`;
 }
 // Shrink a picture to a 320px square (cropped from the middle) before it's uploaded.
@@ -1945,14 +1947,20 @@ async function squarePhoto(file) {
   c.width = c.height = 320;
   c.getContext('2d').drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, 320, 320);
   URL.revokeObjectURL(img.src);
-  return c.toDataURL('image/jpeg', 0.86);
+  // PNGs keep a see-through background so the chosen colour shows behind them.
+  return file.type === 'image/png' ? c.toDataURL('image/png') : c.toDataURL('image/jpeg', 0.86);
 }
 function wireAvatarGrid(root, onPick) {
   root.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-pick]');
     if (!b) return;
-    $$('[data-pick]', b.closest('.avatar-choices')).forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    const box = b.closest('.avatar-choices');
+    $$('[data-pick]', box).forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
     if (onPick) await busy(b, () => onPick(b.dataset.pick));
+    if (b.hasAttribute('data-swatch') && box.isConnected) {
+      // Keep the picker open and show the new colour straight away.
+      box.outerHTML = avatarGrid(b.dataset.pick, box.getAttribute('aria-labelledby')).s;
+    }
   });
   root.addEventListener('change', async (e) => {
     const input = e.target.closest('[data-photo-upload]');
@@ -1960,14 +1968,22 @@ function wireAvatarGrid(root, onPick) {
     const label = input.closest('label');
     label.classList.add('busy');
     try {
-      const { avatar: key } = await POST('/api/avatar-photos', { image: await squarePhoto(input.files[0]) });
-      if (onPick) await onPick(key);
+      const { avatar: uploaded } = await POST('/api/avatar-photos', { image: await squarePhoto(input.files[0]) });
+      const key = photoWithBg(uploaded, PHOTO_BGS[0]);
+      const box = label.closest('.avatar-choices');
+      const labelledBy = box.getAttribute('aria-labelledby');
+      if (onPick) await onPick(key, { keepOpen: true });
+      // Show the colour choices for the new photo.
+      if (box.isConnected) box.outerHTML = avatarGrid(key, labelledBy).s;
     } catch (err) { toast(err.message, 'error'); } finally { label.classList.remove('busy'); input.value = ''; }
   });
 }
 function avatarPicker(name, current, onPick) {
   const m = modal(html`${modalHead(`Choose ${name}'s avatar`)}<p class="muted small">Upload a photo, or pick a person or an animal.</p>${avatarGrid(current, 'pick-h')}`.s);
-  wireAvatarGrid(m.root, async (key) => { await onPick(key); m.close(); });
+  wireAvatarGrid(m.root, async (key, opts = {}) => {
+    await onPick(key);
+    if (!opts.keepOpen && !isPhoto(key)) m.close();
+  });
 }
 
 function memberForm(m) {

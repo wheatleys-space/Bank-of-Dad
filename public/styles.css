@@ -651,3 +651,16 @@ img.avatar.photo { border-radius: 50%; object-fit: cover; display: inline-block;
 .upload-pick .upload-ico { width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; background: var(--brand-soft); color: var(--brand); border: 2px dashed color-mix(in srgb, var(--brand) 45%, transparent); }
 .upload-pick.busy { opacity: .55; pointer-events: none; }
 .upload-pick:focus-within { outline: 3px solid var(--accent); outline-offset: 2px; }
+.bg-swatches { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; margin: .7rem 0 .2rem; }
+.bg-swatches .small { margin-right: .2rem; font-weight: 700; }
+.swatch { width: 2.1rem; height: 2.1rem; border-radius: 50%; border: 2px solid var(--line); cursor: pointer; padding: 0; }
+.swatch[aria-pressed="true"] { border: 3px solid var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
+.swatch.sw-f9d6e8 { background: #f9d6e8; }
+.swatch.sw-d6e6fb { background: #d6e6fb; }
+.swatch.sw-e6dcfb { background: #e6dcfb; }
+.swatch.sw-d5f0e6 { background: #d5f0e6; }
+.swatch.sw-fde9c4 { background: #fde9c4; }
+.swatch.sw-fbd9cc { background: #fbd9cc; }
+.swatch.sw-e9e3d6 { background: #e9e3d6; }
+.swatch.sw-ffffff { background: #ffffff; }
+.swatch.sw-cfd5ea { background: #cfd5ea; }

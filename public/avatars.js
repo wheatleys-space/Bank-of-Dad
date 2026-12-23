@@ -207,14 +207,20 @@ export const AVATAR_KEYS = Object.keys(ART);
 export const PEOPLE_KEYS = AVATAR_KEYS.filter((k) => ART[k].group === 'people');
 export const ANIMAL_KEYS = AVATAR_KEYS.filter((k) => ART[k].group === 'animals');
 export const isPhoto = (key) => /^photo:/.test(key || '');
+// Background colours to choose from behind a photo.
+export const PHOTO_BGS = ['f9d6e8', 'd6e6fb', 'e6dcfb', 'd5f0e6', 'fde9c4', 'fbd9cc', 'e9e3d6', 'ffffff', 'cfd5ea'];
+export const photoWithBg = (key, hex) => `${String(key).split('~')[0]}~${hex}`;
+export const photoBg = (key) => (String(key).split('~')[1] || '');
 export const avatarName = (key) => (isPhoto(key) ? 'Photo' : ART[key]?.name || 'Animal');
 
 /** An avatar as inline SVG. */
 export function avatar(key, { size = 40, label = '' } = {}) {
-  const photo = /^photo:(av-[A-Za-z0-9_-]+\.(?:jpg|png|webp))$/.exec(key || '');
+  const photo = /^photo:(av-[A-Za-z0-9_-]+\.(?:jpg|png|webp))(?:~([0-9a-f]{6}))?$/.exec(key || '');
   if (photo) {
-    const alt = label ? `alt="${label}"` : 'alt="" aria-hidden="true"';
-    return `<img class="avatar photo" src="/api/avatar-photos/${photo[1]}" width="${size}" height="${size}" ${alt} loading="lazy" decoding="async">`;
+    // The colour sits behind the picture, so it shows through a photo with a see-through background.
+    const a11y2 = label ? `role="img" aria-label="${label}"` : 'aria-hidden="true" focusable="false"';
+    const id = `avp-${photo[1].replace(/\W/g, '')}`;
+    return `<svg class="avatar photo" width="${size}" height="${size}" viewBox="0 0 100 100" ${a11y2}><defs><clipPath id="${id}"><circle cx="50" cy="50" r="50"/></clipPath></defs><g clip-path="url(#${id})"><rect width="100" height="100" fill="#${photo[2] || 'efe8f7'}"/><image href="/api/avatar-photos/${photo[1]}" width="100" height="100" preserveAspectRatio="xMidYMid slice"/></g></svg>`;
   }
   const a = ART[key] || ART.bear;
   const a11y = label ? `role="img" aria-label="${label}"` : 'aria-hidden="true" focusable="false"';

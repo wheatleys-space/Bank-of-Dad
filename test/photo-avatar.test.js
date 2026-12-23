@@ -27,6 +27,10 @@ test('Photo avatars are private to the family', async (t) => {
   // Not without logging in, and not for another family.
   assert.equal((await client(app).get(`/api/avatar-photos/${file}`)).status, 401);
   const other = client(app);
+  // A background colour can go with the photo.
+  assert.equal((await kid.patch('/api/me', { avatar: `${up.body.avatar}~d6e6fb` })).status, 200);
+  assert.equal((await dad.get('/api/people')).body.find((p) => p.id === lana.id).avatar, `${up.body.avatar}~d6e6fb`);
+  assert.equal((await kid.patch('/api/me', { avatar: `${up.body.avatar}~red` })).status, 400);
   // A made-up photo name can't be chosen.
   assert.equal((await kid.patch('/api/me', { avatar: 'photo:av-notreal.png' })).status, 400);
   assert.equal((await other.get(`/api/avatar-photos/${file}`)).status, 401);

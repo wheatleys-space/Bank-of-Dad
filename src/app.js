@@ -197,7 +197,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
   const NAMED = { mel: 'giraffe', mum: 'giraffe', mom: 'giraffe', dave: 'elephant', david: 'elephant', dad: 'elephant', lana: 'koala', izzy: 'rabbit', isabel: 'rabbit', isabella: 'rabbit' };
   const SPARE = ['fox', 'panda', 'lion', 'bear'];
   // A family's own photo, kept with the receipts and only served to that family.
-  const PHOTO_RE = /^photo:(av-[A-Za-z0-9_-]+\.(?:jpg|png|webp))$/;
+  const PHOTO_RE = /^photo:(av-[A-Za-z0-9_-]+\.(?:jpg|png|webp))(?:~[0-9a-f]{6})?$/;
   function avatarOf(u) {
     if (AVATARS.includes(u.avatar) || PHOTO_RE.test(u.avatar || '')) return u.avatar;
     const first = String(u.name || '').trim().split(/\s+/)[0].toLowerCase();
