@@ -764,7 +764,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     return c.json({
       id: `/trip/${t.id}`, name: t.name, short_name: t.name.slice(0, 20), start_url: `/trip/${t.id}`, scope: '/',
       display: 'standalone', background_color: '#0d4a6b', theme_color: '#0d4a6b',
-      icons: [{ src: '/trip-icon-192.png', sizes: '192x192', type: 'image/png' }, { src: '/trip-icon-512.png', sizes: '512x512', type: 'image/png' }],
+      icons: [{ src: '/trip-icon-192.png?v=2', sizes: '192x192', type: 'image/png' }, { src: '/trip-icon-512.png?v=2', sizes: '512x512', type: 'image/png' }],
     }, 200, { 'Content-Type': 'application/manifest+json', 'Cache-Control': 'no-store' });
   });
 
@@ -785,7 +785,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
       .replace(/<head([^>]*)>/i, `<head$1>\n<script src="/trip-bridge.js?v=2" data-trip="${t.id}"></script>
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="${escHtml(t.name)}"><meta name="theme-color" content="#0d4a6b">
-<link rel="apple-touch-icon" href="/trip-icon-180.png"><link rel="icon" href="/trip-icon-192.png">
+<link rel="apple-touch-icon" href="/trip-icon-180.png?v=2"><link rel="icon" href="/trip-icon-192.png?v=2">
 <link rel="manifest" href="/trip/${t.id}/manifest.webmanifest" crossorigin="use-credentials">`);
     const csp = `default-src 'self'; manifest-src 'self'; script-src 'self' 'nonce-${nonce}'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; `
       + "font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
