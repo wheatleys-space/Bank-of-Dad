@@ -753,3 +753,5 @@ body[data-section="holidays"] .page-head:has(> h1 + .btn) > h1 { visibility: hid
   body[data-section="home"] .team .team-member > span { display: none; }
   body[data-section="home"] .team img, body[data-section="home"] .team svg { width: 34px; height: 34px; }
 }
+.section-ico.has-logo, .app-tile .app-ico.has-logo { background: none !important; }
+.has-logo > svg { width: 100%; height: 100%; display: block; }

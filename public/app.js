@@ -392,7 +392,7 @@ async function renderChrome(path) {
   chrome.innerHTML = html`
     <header class="topbar"><div class="topbar-inner">
       ${sec ? html`<a class="home-btn" href="#/home" aria-label="Back to the Wheatley App home">${I('house', { size: 20 })}<span>Home</span></a>
-        <span class="section-name ${sec.tone}"><span class="section-ico">${I(sec.icon, { size: 18 })}</span>${sec.name}</span>`
+        <span class="section-name ${sec.tone}"><span class="section-ico${sec.logo ? ' has-logo' : ''}">${sec.logo ? raw(sec.logo) : I(sec.icon, { size: 18 })}</span>${sec.name}</span>`
         : html`<a class="logo" href="#/home">${raw(LOGO)}<span>Wheatley App<small>${me.family.name}</small></span></a>`}
       <span class="spacer"></span>
       ${meLink}
@@ -403,9 +403,11 @@ async function renderChrome(path) {
     </div></nav>` : ''}`.s;
 }
 
+// The original Bank of Dad logo: a gold bank building on pink.
+const BANK_LOGO = '<svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#be185d"/><path d="M32 11 10 23v4h44v-4L32 11Z" fill="#c99a2e"/><circle cx="32" cy="20" r="3" fill="#be185d"/><g fill="#fff"><rect x="15" y="30" width="6" height="17" rx="1.5"/><rect x="29" y="30" width="6" height="17" rx="1.5"/><rect x="43" y="30" width="6" height="17" rx="1.5"/></g><rect x="10" y="49" width="44" height="5" rx="1.5" fill="#c99a2e"/></svg>';
 // The sections of the Wheatley App, as the Home page shows them.
 const SECTIONS = {
-  bank: { name: 'Bank of Dad', icon: 'piggy-bank', tone: 'pink' },
+  bank: { name: 'Bank of Dad', icon: 'piggy-bank', tone: 'pink', logo: BANK_LOGO },
   taxi: { name: 'Dad’s Taxi', icon: 'car-taxi-front', tone: 'peach' },
   shopping: { name: 'Mum’s Shopping List', icon: 'shopping-cart', tone: 'lilac' },
   cabana: { name: 'The Cabana', icon: 'tree-palm', tone: 'blue' },
@@ -477,7 +479,7 @@ async function viewHome() {
     ...(parent ? [['/family', SECTIONS.family, ['People, logins and settings'], 0]] : []),
   ];
   const sectionTiles = items.map(([href, sec, lines, count]) => html`<a class="app-tile ${sec.tone}" href="#${href}">
-      <span class="app-ico">${I(sec.icon, { size: 30 })}${count ? html`<span class="badge" aria-label="${count} waiting">${count}</span>` : ''}</span>
+      <span class="app-ico${sec.logo ? ' has-logo' : ''}">${sec.logo ? raw(sec.logo) : I(sec.icon, { size: 30 })}${count ? html`<span class="badge" aria-label="${count} waiting">${count}</span>` : ''}</span>
       <span class="app-text"><strong>${sec.name}</strong>${lines.filter(Boolean).map((l) => html`<span>${l}</span>`)}</span>
     </a>`);
   const others = state.people.filter((p) => p.id !== state.me.id);
