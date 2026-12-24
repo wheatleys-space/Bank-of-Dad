@@ -32,7 +32,7 @@ test('Trips: one shared plan, family only, parents edit and kids view', async (t
   assert.match(view.headers.get('content-type'), /text\/html/);
   assert.doesNotMatch(view.body, /localStorage/);
   assert.match(view.body, /__tripStorage\.getItem\('n'\)/);
-  assert.match(view.body, /<script src="\/trip-bridge\.js\?v=3" data-trip="\d+"><\/script>/);
+  assert.match(view.body, /<script src="\/trip-bridge\.js\?v=4" data-trip="\d+"><\/script>/);
   assert.match(view.body, /<meta name="apple-mobile-web-app-title" content="Europe 2027">/);
   assert.match(view.body, new RegExp(`<link rel="manifest" href="/trip/${trip.id}/manifest.webmanifest"`));
   const man = await kid.get(`/trip/${trip.id}/manifest.webmanifest`);

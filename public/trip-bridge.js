@@ -113,6 +113,8 @@
       + 'min-height:44px;padding:0 16px 0 13px;border-radius:999px;background:#c2185b;color:#fff;text-decoration:none;'
       + 'font:700 15px/1 system-ui,-apple-system,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.25)';
     document.body.append(home);
+    // Room at the bottom so the Home button never hides the last row.
+    document.body.style.paddingBottom = 'calc(76px + env(safe-area-inset-bottom))';
   }
   const shownStatus = setStatus;
   setStatus = (text, tone) => {
