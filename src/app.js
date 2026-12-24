@@ -1092,6 +1092,153 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     return c.json(shapeTaxi(await loadTaxi(me, t.id)));
   });
 
+  // Mum & Dad's Driving School: learners ask for lessons, log their drives, and the supervising parent signs them off.
+  // NSW learners need 120 logbook hours, 20 of them at night.
+  const DRIVING_TARGET = { minutes: 120 * 60, night_minutes: 20 * 60 };
+  const drivingSelect = `SELECT g.*, l.name AS learner_name, s.name AS supervisor_name, d.name AS decided_by_name, v.name AS signed_by_name
+    FROM driving_lessons g JOIN users l ON l.id = g.learner_id LEFT JOIN users s ON s.id = g.supervisor_id
+    LEFT JOIN users d ON d.id = g.decided_by LEFT JOIN users v ON v.id = g.signed_by`;
+  const shapeDrive = (g) => ({
+    id: g.id, learner_id: g.learner_id, learner_name: g.learner_name, supervisor_id: g.supervisor_id, supervisor_name: g.supervisor_name,
+    start_at: g.start_at, minutes: g.minutes, night_minutes: g.night_minutes, route: g.route, skills: g.skills, notes: g.notes,
+    status: g.status, decided_by_name: g.decided_by_name, decision_note: g.decision_note, signed_by_name: g.signed_by_name,
+    signed_at: g.signed_at, created_by: g.created_by,
+  });
+  async function loadDrive(me, id) {
+    const g = await one(`${drivingSelect} WHERE g.id = ? AND g.family_id = ?`, intId(id), me.family_id);
+    if (!g || (me.role === 'child' && g.learner_id !== me.id)) throw new HttpError(404, 'Lesson not found');
+    return g;
+  }
+  async function familyParent(me, id, { required = false } = {}) {
+    if (id === undefined || id === null || id === '') { if (required) throw bad('Choose who is supervising'); return null; }
+    const u = await one("SELECT id, name FROM users WHERE id = ? AND family_id = ? AND role = 'parent' AND active = 1", intId(id), me.family_id);
+    if (!u) throw bad('Choose Mum or Dad to supervise');
+    return u;
+  }
+  const mins = (v, label, { min = 0, max = 600 } = {}) => {
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < min || n > max) throw bad(`${label} must be between ${min} and ${max} minutes`);
+    return n;
+  };
+  const hm = (m) => (m % 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m / 60}h`).replace(/^0h /, '');
+  const lessonText = (g) => `${when(g.start_at)} · ${hm(g.minutes)}${g.supervisor_name ? ` with ${g.supervisor_name}` : ''}`;
+  const driveText = (g) => `${dayName(g.start_at)} · ${hm(g.minutes)}${g.night_minutes ? ` (${hm(g.night_minutes)} at night)` : ''}`;
+  const parentsOrOne = async (me, g) => (g.supervisor_id ? [g.supervisor_id] : notifier.parentsOf(me.family_id));
+
+  app.get('/api/driving', requireUser, async (c) => {
+    const me = c.get('user');
+    const mine = me.role === 'child' ? ' AND g.learner_id = ?' : '';
+    const args = me.role === 'child' ? [me.family_id, me.id] : [me.family_id];
+    const day = today(me);
+    const [upcoming, toSign, log, totals] = await Promise.all([
+      all(`${drivingSelect} WHERE g.family_id = ?${mine} AND g.status IN ('requested','booked') AND g.start_at >= ? ORDER BY g.start_at LIMIT 100`, ...args, day),
+      all(`${drivingSelect} WHERE g.family_id = ?${mine} AND (g.status = 'logged' OR (g.status = 'booked' AND g.start_at < ?)) ORDER BY g.start_at LIMIT 100`, ...args, day),
+      all(`${drivingSelect} WHERE g.family_id = ?${mine} AND g.status = 'signed' ORDER BY g.start_at DESC LIMIT 300`, ...args),
+      all(`SELECT u.id AS learner_id, u.name, COALESCE(SUM(CASE WHEN g.status = 'signed' THEN g.minutes END), 0) AS minutes,
+          COALESCE(SUM(CASE WHEN g.status = 'signed' THEN g.night_minutes END), 0) AS night_minutes,
+          COALESCE(SUM(CASE WHEN g.status = 'logged' THEN g.minutes END), 0) AS waiting_minutes,
+          COUNT(CASE WHEN g.status = 'signed' THEN 1 END) AS drives
+        FROM users u LEFT JOIN driving_lessons g ON g.learner_id = u.id AND g.family_id = u.family_id
+        WHERE u.family_id = ? AND u.role = 'child' AND u.active = 1${me.role === 'child' ? ' AND u.id = ?' : ''}
+        GROUP BY u.id ORDER BY u.name`, ...args),
+    ]);
+    return c.json({ target: DRIVING_TARGET, upcoming: upcoming.map(shapeDrive), to_sign: toSign.map(shapeDrive), log: log.map(shapeDrive), totals });
+  });
+
+  // Ask for (or, as a parent, book) a lesson.
+  app.post('/api/driving', requireUser, async (c) => {
+    const me = c.get('user');
+    const b = await body(c);
+    const learner = me.role === 'child' ? { id: me.id, name: me.name } : await getChild(me.family_id, b.learner_id);
+    const start = localDateTime(b.start_at, 'Lesson time');
+    if (start < nowLocal(me)) throw bad('That time has already passed');
+    const minutes = mins(b.minutes ?? 60, 'Lesson length', { min: 15 });
+    const byParent = me.role === 'parent';
+    const sup = await familyParent(me, b.supervisor_id ?? (byParent ? me.id : null));
+    const notes = str(b.notes, 'Notes', { max: 500, required: false });
+    const r = await run(`INSERT INTO driving_lessons (family_id, learner_id, created_by, supervisor_id, start_at, minutes, notes, status, decided_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, me.family_id, learner.id, me.id, sup?.id ?? null, start, minutes, notes, byParent ? 'booked' : 'requested', byParent ? me.id : null);
+    const g = await loadDrive(me, r.meta.last_row_id);
+    if (byParent) notify(c, [learner.id], { title: 'Driving lesson booked', body: lessonText(g), url: '/#/driving', tag: `drive-${g.id}` });
+    else notify(c, await parentsOrOne(me, g), { title: `Driving lesson request from ${me.name}`, body: lessonText(g), url: '/#/driving', tag: `drive-${g.id}` });
+    return c.json(shapeDrive(g), 201);
+  });
+
+  app.post('/api/driving/:id/decision', requireParent, async (c) => {
+    const me = c.get('user');
+    const g = await loadDrive(me, c.req.param('id'));
+    const b = await body(c);
+    if (!['confirm', 'decline'].includes(b.decision)) throw bad('Decision must be confirm or decline');
+    if (g.status !== 'requested') throw bad('This lesson has already been answered');
+    const note = str(b.note, 'Note', { max: 300, required: false });
+    const ok = b.decision === 'confirm';
+    await run(`UPDATE driving_lessons SET status = ?, decided_by = ?, decision_note = ?, supervisor_id = COALESCE(supervisor_id, ?), updated_at = datetime('now')
+      WHERE id = ? AND status = 'requested'`, ok ? 'booked' : 'declined', me.id, note, ok ? me.id : null, g.id);
+    const updated = await loadDrive(me, g.id);
+    notify(c, [g.learner_id], { title: ok ? `Driving lesson confirmed by ${me.name}` : 'Sorry, no driving lesson then',
+      body: `${lessonText(updated)}${note ? ` · “${note}”` : ''}`, url: '/#/driving', tag: `drive-${g.id}` });
+    return c.json(shapeDrive(updated));
+  });
+
+  app.post('/api/driving/:id/cancel', requireUser, async (c) => {
+    const me = c.get('user');
+    const g = await loadDrive(me, c.req.param('id'));
+    if (g.status === 'signed' && me.role !== 'parent') throw bad('Only a parent can remove a signed drive');
+    if (['declined', 'cancelled'].includes(g.status)) throw bad('This lesson is already declined or cancelled');
+    await run(`UPDATE driving_lessons SET status = 'cancelled', cancelled_by = ?, updated_at = datetime('now') WHERE id = ?`, me.id, g.id);
+    if (['requested', 'booked'].includes(g.status)) {
+      const to = me.role === 'child' ? await parentsOrOne(me, g) : [g.learner_id];
+      notify(c, to.filter((id) => id !== me.id), { title: `Driving lesson cancelled by ${me.name}`, body: lessonText(g), url: '/#/driving', tag: `drive-${g.id}` });
+    }
+    return c.json(shapeDrive(await loadDrive(me, g.id)));
+  });
+
+  // Log a drive in the logbook, from a booked lesson or on its own. A parent's entry is signed straight away.
+  app.post('/api/driving/log', requireUser, async (c) => {
+    const me = c.get('user');
+    const b = await body(c);
+    const byParent = me.role === 'parent';
+    const lesson = b.lesson_id ? await loadDrive(me, b.lesson_id) : null;
+    if (lesson && !['booked', 'requested', 'logged'].includes(lesson.status)) throw bad('This lesson can’t be logged');
+    const learner = lesson ? { id: lesson.learner_id } : me.role === 'child' ? { id: me.id } : await getChild(me.family_id, b.learner_id);
+    const start = localDateTime(b.start_at, 'Drive time');
+    if (start > nowLocal(me)) throw bad('You can only log a drive once it has happened');
+    const minutes = mins(b.minutes, 'Drive length', { min: 1 });
+    const night = mins(b.night_minutes ?? 0, 'Night driving');
+    if (night > minutes) throw bad('Night driving can’t be longer than the whole drive');
+    const sup = await familyParent(me, b.supervisor_id ?? (byParent ? me.id : lesson?.supervisor_id), { required: true });
+    const route = str(b.route, 'Route', { max: 200, required: false });
+    const skills = str(b.skills, 'Skills', { max: 300, required: false });
+    const notes = str(b.notes, 'Notes', { max: 500, required: false });
+    const status = byParent ? 'signed' : 'logged';
+    let id;
+    if (lesson) {
+      await run(`UPDATE driving_lessons SET start_at = ?, minutes = ?, night_minutes = ?, supervisor_id = ?, route = ?, skills = ?, notes = COALESCE(?, notes),
+        status = ?, signed_by = ?, signed_at = ${byParent ? "datetime('now')" : 'NULL'}, updated_at = datetime('now') WHERE id = ?`,
+      start, minutes, night, sup.id, route, skills, notes, status, byParent ? me.id : null, lesson.id);
+      id = lesson.id;
+    } else {
+      const r = await run(`INSERT INTO driving_lessons (family_id, learner_id, created_by, supervisor_id, start_at, minutes, night_minutes, route, skills, notes, status, signed_by, signed_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${byParent ? "datetime('now')" : 'NULL'})`,
+      me.family_id, learner.id, me.id, sup.id, start, minutes, night, route, skills, notes, status, byParent ? me.id : null);
+      id = r.meta.last_row_id;
+    }
+    const g = await loadDrive(me, id);
+    if (byParent) notify(c, [g.learner_id], { title: 'Drive added to your logbook', body: driveText(g), url: '/#/driving', tag: `drive-${g.id}` });
+    else notify(c, [sup.id], { title: `${me.name} logged a drive: please sign it`, body: driveText(g), url: '/#/driving', tag: `drive-${g.id}` });
+    return c.json(shapeDrive(g), lesson ? 200 : 201);
+  });
+
+  app.post('/api/driving/:id/sign', requireParent, async (c) => {
+    const me = c.get('user');
+    const g = await loadDrive(me, c.req.param('id'));
+    if (g.status !== 'logged') throw bad('Only a logged drive can be signed');
+    await run(`UPDATE driving_lessons SET status = 'signed', signed_by = ?, signed_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND status = 'logged'`, me.id, g.id);
+    const updated = await loadDrive(me, g.id);
+    notify(c, [g.learner_id], { title: `${me.name} signed your drive`, body: driveText(updated), url: '/#/driving', tag: `drive-${g.id}` });
+    return c.json(shapeDrive(updated));
+  });
+
   // The Cabana is booked by the night: check in on the first evening, check out on the
   // morning after the last night. start_date/end_date are the first and last nights.
   const cabanaSelect = `SELECT k.*, u.name AS user_name, x.name AS cancelled_by_name, l.name AS late_decided_by_name
@@ -1361,7 +1508,8 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
       canDecideShopping(me, shopper) ? one("SELECT COUNT(*) AS n FROM shopping_items WHERE family_id = ? AND status = 'pending'", me.family_id) : { n: 0 },
     ]);
     const claims = parent ? await one("SELECT COUNT(*) AS n FROM expenses WHERE family_id = ? AND status = 'pending'", me.family_id) : { n: 0 };
-    return c.json({ claims: claims.n, taxi: lifts.n, cabana: late.n, bookings: lifts.n + late.n, shopping: shop.n });
+    const driving = parent ? await one("SELECT COUNT(*) AS n FROM driving_lessons WHERE family_id = ? AND (status = 'logged' OR (status = 'requested' AND start_at >= ?))", me.family_id, today(me)) : { n: 0 };
+    return c.json({ claims: claims.n, taxi: lifts.n, cabana: late.n, bookings: lifts.n + late.n, shopping: shop.n, driving: driving.n });
   });
 
   // ---------- Mum's Shopping List ----------

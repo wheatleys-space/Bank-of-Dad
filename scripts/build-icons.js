@@ -14,6 +14,7 @@ export const NAMES = [
   'sparkles', 'party-popper', 'circle-check', 'smartphone', 'sticky-note', 'house', 'log-out', 'chevron-right', 'arrow-left',
   'calendar-plus', 'clock', 'list-checks', 'user-round', 'hand-coins', 'send', 'copy', 'link', 'sun', 'tent', 'arrow-right',
   'trophy', 'lightbulb', 'circle-x', 'download', 'sliders-horizontal', 'filter', 'file-text', 'credit-card', 'map-pin', 'heart',
+  'plane', 'car', 'route', 'signature', 'moon-star',
 ];
 const out = {};
 for (const n of NAMES) {

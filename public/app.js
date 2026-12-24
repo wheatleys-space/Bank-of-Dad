@@ -304,6 +304,7 @@ const ROUTES = [
   { re: /^\/family$/, view: viewFamily, role: 'parent' },
   { re: /^\/taxi$/, view: viewTaxi },
   { re: /^\/cabana$/, view: viewCabana },
+  { re: /^\/driving$/, view: viewDriving },
   { re: /^\/bookings(?:\/(taxi|cabana))?$/, view: (tab) => go(`/${tab || 'taxi'}`) },
   { re: /^\/shopping$/, view: viewShopping },
   { re: /^\/account$/, view: viewAccount },
@@ -366,6 +367,7 @@ async function refreshMeta() {
   state.pendingCabana = counts.cabana || 0;
   if (state.me?.role === 'parent' && counts.claims !== undefined) state.pendingCount = counts.claims;
   state.pendingShopping = counts.shopping || 0;
+  state.pendingDriving = counts.driving || 0;
 }
 
 async function renderChrome(path) {
@@ -392,7 +394,7 @@ async function renderChrome(path) {
   chrome.innerHTML = html`
     <header class="topbar"><div class="topbar-inner">
       ${sec ? html`<a class="home-btn" href="#/home" aria-label="Back to the Wheatley App home">${I('house', { size: 20 })}<span>Home</span></a>
-        <span class="section-name ${sec.tone}"><span class="section-ico${sec.logo ? ' has-logo' : ''}">${sec.logo ? raw(sec.logo) : I(sec.icon, { size: 18 })}</span>${sec.name}</span>`
+        <span class="section-name ${sec.tone}"><span class="section-ico${sec.logo ? ' has-logo' : ''}">${sec.logo ? raw(sec.logo) : I(sec.icon, { size: 18 })}</span>${sec.short || sec.name}</span>`
         : html`<a class="logo" href="#/home">${raw(LOGO)}<span>Wheatley App<small>${me.family.name}</small></span></a>`}
       <span class="spacer"></span>
       ${meLink}
@@ -405,19 +407,22 @@ async function renderChrome(path) {
 
 // The original Bank of Dad logo: a gold bank building on pink.
 const BANK_LOGO = '<svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#be185d"/><path d="M32 11 10 23v4h44v-4L32 11Z" fill="#c99a2e"/><circle cx="32" cy="20" r="3" fill="#be185d"/><g fill="#fff"><rect x="15" y="30" width="6" height="17" rx="1.5"/><rect x="29" y="30" width="6" height="17" rx="1.5"/><rect x="43" y="30" width="6" height="17" rx="1.5"/></g><rect x="10" y="49" width="44" height="5" rx="1.5" fill="#c99a2e"/></svg>';
+// A learner's L plate: black L on yellow.
+const L_PLATE = '<svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#ffd400"/><rect x="6" y="6" width="52" height="52" rx="9" fill="none" stroke="#1a1a1a" stroke-width="2.5"/><path d="M23 14h9v27h13v8H23z" fill="#1a1a1a"/></svg>';
 // The sections of the Wheatley App, as the Home page shows them.
 const SECTIONS = {
   bank: { name: 'Bank of Dad', icon: 'piggy-bank', tone: 'pink', logo: BANK_LOGO },
   taxi: { name: 'Dad’s Taxi', icon: 'car-taxi-front', tone: 'peach' },
   shopping: { name: 'Mum’s Shopping List', icon: 'shopping-cart', tone: 'lilac' },
   cabana: { name: 'The Cabana', icon: 'tree-palm', tone: 'blue' },
+  driving: { name: 'Mum & Dad’s Driving School', short: 'Driving School', icon: 'car', tone: 'peach', logo: L_PLATE },
   holidays: { name: 'Holidays', icon: 'plane', tone: 'mint' },
   family: { name: 'Family & settings', icon: 'users', tone: 'lilac' },
   account: { name: 'My account', icon: 'user-round', tone: 'pink' },
 };
 function sectionOf(path) {
   if (/^\/(review|pay|claims|payments|insights|mine|new)(\/|$)/.test(path)) return SECTIONS.bank;
-  const key = { '/taxi': 'taxi', '/shopping': 'shopping', '/cabana': 'cabana', '/holidays': 'holidays', '/trips': 'holidays', '/family': 'family', '/account': 'account' }[path];
+  const key = { '/taxi': 'taxi', '/shopping': 'shopping', '/cabana': 'cabana', '/driving': 'driving', '/holidays': 'holidays', '/trips': 'holidays', '/family': 'family', '/account': 'account' }[path];
   return key ? SECTIONS[key] : null;
 }
 
@@ -464,7 +469,7 @@ async function viewHome() {
   const hour = new Date().getHours();
   const hello = hour < 12 ? 'Good morning' : hour < 18 ? 'Hi' : 'Good evening';
   const owed = parent ? bal.reduce((s, b) => s + b.owed, 0) : bal?.owed || 0;
-  const trips = await GET('/api/trips').catch(() => []);
+  const [trips, drv] = await Promise.all([GET('/api/trips').catch(() => []), parent ? null : GET('/api/driving').catch(() => null)]);
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
   const bankLine = parent
     ? [state.pendingCount ? plural(state.pendingCount, 'claim to approve', 'claims to approve') : 'No claims waiting', owed ? `${money(owed, true)} owed to the kids` : '']
@@ -475,6 +480,9 @@ async function viewHome() {
     ['/shopping', SECTIONS.shopping, [plural(onList, 'item on the list', 'items on the list'),
       state.pendingShopping ? `${state.pendingShopping} waiting for ${state.me.shopping.can_decide ? 'you' : firstName(state.me.shopping.approver_name) || 'a parent'}` : ''], state.me.shopping.can_decide ? state.pendingShopping : 0],
     ['/cabana', SECTIONS.cabana, [state.pendingCabana ? plural(state.pendingCabana, 'late checkout request', 'late checkout requests') : 'Book a night'], parent ? state.pendingCabana : 0],
+    ['/driving', SECTIONS.driving, parent
+      ? [state.pendingDriving ? `${state.pendingDriving} waiting for you` : 'Lessons and the learner logbook']
+      : [drv?.totals[0] ? `${hoursOf(drv.totals[0].minutes)} of ${hoursOf(drv.target.minutes)} logged` : 'Book a lesson'], parent ? state.pendingDriving : 0],
     ['/holidays', SECTIONS.holidays, [trips.length ? trips.map((t) => t.name).join(', ') : 'No trips yet'], 0],
     ...(parent ? [['/family', SECTIONS.family, ['People, logins and settings'], 0]] : []),
   ];
@@ -1482,6 +1490,211 @@ const hourName = (h) => clockName(`${String(h).padStart(2, '0')}:00`);
 const fmtDays = (a, b) => (a === b ? fmtDay(a) : `${fmtDay(a)} – ${fmtDay(b)}`);
 const addDays = (iso, n) => { const d = new Date(`${iso}T12:00:00`); d.setDate(d.getDate() + n); return isoOf(d); };
 const personColour = (id) => `who-${((id - 1) % 8) + 1}`;
+
+/** 95 → "1h 35m", 60 → "1h", 45 → "45m" */
+const hoursOf = (m) => { m = Math.round(m || 0); const h = Math.floor(m / 60), r = m % 60; return h ? (r ? `${h}h ${r}m` : `${h}h`) : `${r}m`; };
+const DRIVE_STATUS = {
+  requested: ['pending', 'hourglass', 'Waiting'],
+  booked: ['approved', 'check', 'Booked'],
+  logged: ['pending', 'signature', 'To sign'],
+  signed: ['paid', 'circle-check', 'Signed'],
+};
+const drivePill = (s) => { const [cls, ico, label] = DRIVE_STATUS[s] || ['rejected', 'x', s]; return html`<span class="pill ${cls}">${I(ico, { size: 14 })}${label}</span>`; };
+const DRIVE_SKILLS = ['Parking', 'Reverse parking', 'Roundabouts', 'Highway', 'Merging', 'Peak traffic', 'Rain', 'Country roads', 'Hill starts', 'Three-point turn'];
+
+async function viewDriving() {
+  $('#main').innerHTML = html`<div class="page-head">${pageTitle('car', 'Mum & Dad’s Driving School')}</div><div id="drive-body"><p class="muted">Loading…</p></div>`.s;
+  await drawDriving($('#drive-body'));
+}
+
+async function drawDriving(box) {
+  const parent = state.me.role === 'parent';
+  const data = await GET('/api/driving');
+  const parents = state.people.filter((p) => p.role === 'parent');
+  const learners = data.totals;
+  const T = data.target;
+  const now = new Date();
+  const nowISO = `${todayISO()}T${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const bar = (v, max) => html`<span class="dbar"><span data-pct="${Math.min(100, Math.round((v / max) * 100))}"></span></span>`;
+  const progress = (k) => html`<div class="dprog">
+      <div class="dprog-head">${av(k.learner_id, 40)}<div><strong>${k.name}</strong><span class="muted small">${k.drives} drive${k.drives === 1 ? '' : 's'} signed${k.waiting_minutes ? ` · ${hoursOf(k.waiting_minutes)} waiting to be signed` : ''}</span></div></div>
+      <div class="dprog-row"><span>${I('car', { size: 16 })} Total</span>${bar(k.minutes, T.minutes)}<b class="num">${hoursOf(k.minutes)} <span class="muted">/ ${hoursOf(T.minutes)}</span></b></div>
+      <div class="dprog-row"><span>${I('moon-star', { size: 16 })} Night</span>${bar(k.night_minutes, T.night_minutes)}<b class="num">${hoursOf(k.night_minutes)} <span class="muted">/ ${hoursOf(T.night_minutes)}</span></b></div>
+    </div>`;
+  const who = (g) => (parent ? html`${firstName(g.learner_name)} · ` : '');
+  const withWho = (g) => (g.supervisor_name ? `with ${firstName(g.supervisor_name)}` : 'with Mum or Dad');
+  const lessonRow = (g) => {
+    const answer = parent && g.status === 'requested';
+    return html`<li class="trip ${g.status}"><details><summary class="trip-line">
+        <span class="trip-av">${parent ? av(g.learner_id, 28) : html`<span class="trip-ico">${I('car', { size: 16 })}</span>`}</span>
+        <span class="trip-when">${fmtDay(g.start_at)} ${fmtTime(g.start_at)}</span>
+        <span class="trip-route">${hoursOf(g.minutes)} ${withWho(g)}</span>
+        ${answer ? html`<span class="trip-quick"><button class="btn tiny primary icon-only" data-dconfirm="${g.id}" aria-label="Confirm lesson for ${g.learner_name}">${I('check', { size: 16 })}</button><button class="btn tiny icon-only" data-ddecline="${g.id}" aria-label="Decline lesson for ${g.learner_name}">${I('x', { size: 16 })}</button></span>` : drivePill(g.status)}
+      </summary><div class="trip-more">
+        <span class="meta">${who(g)}${fmtDay(g.start_at)}, ${fmtTime(g.start_at)} · ${hoursOf(g.minutes)}</span>
+        ${g.notes ? html`<span class="meta with-ico">${I('sticky-note', { size: 13 })} ${g.notes}</span>` : ''}
+        ${g.decision_note ? html`<span class="meta with-ico">${I('message-circle', { size: 13 })} ${g.decided_by_name}: “${g.decision_note}”</span>` : ''}
+        <div class="row actions">${g.start_at <= nowISO ? html`<button class="btn small primary" data-dlog="${g.id}">${I('pencil', { size: 15 })} Log this drive</button>` : ''}
+          <button class="btn small danger" data-dcancel="${g.id}">Cancel lesson</button></div>
+      </div></details></li>`;
+  };
+  const driveRow = (g, { sign = false } = {}) => html`<li class="drive-row">
+      <div class="drive-main"><strong>${fmtDay(g.start_at)}, ${fmtTime(g.start_at)}</strong>
+        <span class="muted small">${who(g)}${hoursOf(g.minutes)}${g.night_minutes ? html` · ${I('moon-star', { size: 13 })} ${hoursOf(g.night_minutes)} at night` : ''} · ${withWho(g)}</span>
+        ${g.route || g.skills ? html`<span class="small">${[g.route, g.skills].filter(Boolean).join(' · ')}</span>` : ''}
+        ${g.status === 'signed' && g.signed_by_name ? html`<span class="muted small with-ico">${I('signature', { size: 13 })} Signed by ${firstName(g.signed_by_name)}</span>` : ''}</div>
+      <div class="drive-act">${sign && parent && g.status === 'logged' ? html`<button class="btn small primary" data-dsign="${g.id}">${I('signature', { size: 15 })} Sign</button>`
+        : g.status === 'booked' ? html`<button class="btn small primary" data-dlog="${g.id}">${I('pencil', { size: 15 })} Log it</button>` : drivePill(g.status)}
+        ${g.status !== 'signed' || parent ? html`<button class="btn tiny icon-only" data-dcancel="${g.id}" aria-label="Remove this drive">${I('trash-2', { size: 15 })}</button>` : ''}</div>
+    </li>`;
+  const pick = (name, label, list, value, { either = false } = {}) => html`<div class="field"><label for="${name}">${label}</label><select id="${name}" name="${name}">
+      ${either ? html`<option value="">Mum or Dad</option>` : ''}${list.map((p) => html`<option value="${p.id}" ${raw(String(p.id) === String(value) ? 'selected' : '')}>${firstName(p.name)}</option>`)}</select></div>`;
+  const lengths = [30, 45, 60, 90, 120];
+  box.innerHTML = html`
+    <section class="card"><h2 class="with-ico">${I('route')} ${parent ? 'Learner logbooks' : 'Your logbook'}</h2>
+      ${learners.length ? learners.map(progress) : html`<p class="muted">Add a child on the Family page first.</p>`}
+      <p class="hint">A NSW learner needs ${hoursOf(T.minutes)} of supervised driving, ${hoursOf(T.night_minutes)} of it at night. Only signed drives count.</p>
+    </section>
+    ${data.to_sign.length ? html`<section class="card"><h2>${parent ? 'Needs you' : 'Waiting for a signature'}</h2>
+      <ul class="drive-list">${data.to_sign.map((g) => driveRow(g, { sign: true }))}</ul></section>` : ''}
+    <section class="card trips-card"><div class="trips-head"><h2>Coming up</h2></div>
+      ${data.upcoming.length ? html`<ul class="trips">${data.upcoming.map(lessonRow)}</ul>` : html`<p class="muted small trips-empty">No lessons booked.</p>`}
+    </section>
+    ${learners.length ? html`<section class="card" id="drive-forms">
+      <div class="segmented" role="group" aria-label="What to do">
+        <button type="button" data-dmode="book" aria-pressed="true">${I('calendar', { size: 18 })} Book a lesson</button>
+        <button type="button" data-dmode="log" aria-pressed="false">${I('pencil', { size: 18 })} Log a drive</button>
+      </div>
+      <form id="dbook" novalidate>
+        ${parent ? pick('dl-learner', 'Learner', learners.map((k) => ({ id: k.learner_id, name: k.name })), learners[0].learner_id) : ''}
+        ${pick('db-sup', 'With', parents, parent ? state.me.id : '', { either: !parent })}
+        <div class="inline-fields">
+          <div class="field"><label for="db-date">Day</label><input id="db-date" type="date" min="${todayISO()}" value="${addDays(todayISO(), 1)}" required></div>
+          <div class="field"><label for="db-time">Time</label><input id="db-time" type="time" value="16:00" required></div>
+        </div>
+        <div class="field"><label for="db-len">How long</label><select id="db-len">${lengths.map((m) => html`<option value="${m}" ${raw(m === 60 ? 'selected' : '')}>${hoursOf(m)}</option>`)}</select></div>
+        <div class="field"><label for="db-notes">What to practise <span class="muted">(optional)</span></label><input id="db-notes" maxlength="500" placeholder="e.g. Reverse parking at the shops"></div>
+        <p class="error-text" id="db-err"></p>
+        <button class="btn primary">${parent ? 'Book it' : 'Send request'}</button>
+      </form>
+      <form id="dlogf" class="hidden" novalidate>
+        <input type="hidden" id="dg-lesson">
+        ${parent ? pick('dg-learner', 'Learner', learners.map((k) => ({ id: k.learner_id, name: k.name })), learners[0].learner_id) : ''}
+        ${pick('dg-sup', 'Supervised by', parents, parent ? state.me.id : parents[0]?.id)}
+        <div class="inline-fields">
+          <div class="field"><label for="dg-date">Day</label><input id="dg-date" type="date" max="${todayISO()}" value="${todayISO()}" required></div>
+          <div class="field"><label for="dg-time">Started at</label><input id="dg-time" type="time" required></div>
+        </div>
+        <div class="inline-fields">
+          <div class="field"><label for="dg-min">Minutes driving</label><input id="dg-min" type="number" inputmode="numeric" min="1" max="600" value="60" required></div>
+          <div class="field"><label for="dg-night">Minutes at night</label><input id="dg-night" type="number" inputmode="numeric" min="0" max="600" value="0"></div>
+        </div>
+        <p class="hint">Night is from sunset to sunrise. <button type="button" class="linklike" data-allnight>All of it was at night</button></p>
+        <div class="field"><label for="dg-route">Where you drove <span class="muted">(optional)</span></label><input id="dg-route" maxlength="200" placeholder="e.g. Home to Manly and back"></div>
+        <div class="field"><span class="label">Skills practised <span class="muted">(optional)</span></span>
+          <div class="chips" id="dg-skills">${DRIVE_SKILLS.map((k) => html`<button type="button" class="chip" aria-pressed="false" data-skill="${k}">${k}</button>`)}</div></div>
+        <div class="field"><label for="dg-notes">Notes <span class="muted">(optional)</span></label><input id="dg-notes" maxlength="500"></div>
+        <p class="error-text" id="dg-err"></p>
+        <button class="btn primary">${parent ? 'Add to the logbook' : 'Log it and ask for a signature'}</button>
+        ${parent ? '' : html`<p class="hint">Your drive counts once the parent who supervised signs it.</p>`}
+      </form>
+    </section>` : ''}
+    <section class="card"><div class="row between"><h2>Logbook</h2>${data.log.length ? html`<button class="btn small" data-dcsv>${I('download', { size: 15 })} Download</button>` : ''}</div>
+      ${data.log.length ? html`<ul class="drive-list">${data.log.map((g) => driveRow(g))}</ul>` : html`<p class="muted small">Signed drives show here.</p>`}
+    </section>`.s;
+
+  // Inline styles are blocked by the page's security policy, so bar widths are set from here.
+  $$('[data-pct]', box).forEach((el) => { el.style.width = `${el.dataset.pct}%`; });
+  // Book or log
+  const mode = (m) => {
+    $$('[data-dmode]', box).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.dmode === m)));
+    $('#dbook')?.classList.toggle('hidden', m !== 'book');
+    $('#dlogf')?.classList.toggle('hidden', m !== 'log');
+  };
+  $$('[data-dmode]', box).forEach((b) => b.addEventListener('click', () => mode(b.dataset.dmode)));
+  if ($('#dg-time')) $('#dg-time').value = `${String(Math.max(0, now.getHours() - 1)).padStart(2, '0')}:00`;
+  $('[data-allnight]', box)?.addEventListener('click', () => { $('#dg-night').value = $('#dg-min').value; });
+  $('#dg-skills')?.addEventListener('click', (e) => {
+    const c = e.target.closest('[data-skill]');
+    if (c) c.setAttribute('aria-pressed', String(c.getAttribute('aria-pressed') !== 'true'));
+  });
+  $('#dbook')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    await busy(e.submitter, async () => {
+      try {
+        const b = { start_at: `${$('#db-date').value}T${$('#db-time').value}`, minutes: Number($('#db-len').value), notes: $('#db-notes').value };
+        if ($('#db-sup').value) b.supervisor_id = Number($('#db-sup').value);
+        if (parent) b.learner_id = Number($('#dl-learner').value);
+        await POST('/api/driving', b);
+        toast(parent ? 'Lesson booked' : 'Request sent');
+        render();
+      } catch (err) { $('#db-err').textContent = err.message; }
+    });
+  });
+  $('#dlogf')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    await busy(e.submitter, async () => {
+      try {
+        const b = {
+          start_at: `${$('#dg-date').value}T${$('#dg-time').value}`, minutes: Number($('#dg-min').value), night_minutes: Number($('#dg-night').value || 0),
+          supervisor_id: Number($('#dg-sup').value), route: $('#dg-route').value, notes: $('#dg-notes').value,
+          skills: $$('#dg-skills [aria-pressed="true"]').map((c) => c.dataset.skill).join(', '),
+        };
+        if ($('#dg-lesson').value) b.lesson_id = Number($('#dg-lesson').value);
+        else if (parent) b.learner_id = Number($('#dg-learner').value);
+        await POST('/api/driving/log', b);
+        toast(parent ? 'Added to the logbook' : 'Logged. Waiting for a signature');
+        render();
+      } catch (err) { $('#dg-err').textContent = err.message; }
+    });
+  });
+
+  box.addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-dconfirm], [data-ddecline], [data-dcancel], [data-dsign], [data-dlog], [data-dcsv]');
+    if (!btn) return;
+    e.preventDefault();
+    const all = [...data.upcoming, ...data.to_sign, ...data.log];
+    if (btn.dataset.dconfirm) await busy(btn, async () => { await POST(`/api/driving/${btn.dataset.dconfirm}/decision`, { decision: 'confirm' }); toast('Lesson confirmed'); render(); });
+    if (btn.dataset.dsign) await busy(btn, async () => { await POST(`/api/driving/${btn.dataset.dsign}/sign`); toast('Signed'); render(); });
+    if (btn.dataset.ddecline) {
+      const m = modal(html`${modalHead('Decline this lesson?')}
+        <form id="ddec-form"><div class="field"><label for="ddec-note">Message <span class="muted">(optional)</span></label>
+          <input id="ddec-note" maxlength="300" placeholder="e.g. How about Saturday morning?"></div>
+          <div class="row"><button class="btn danger solid">Decline</button><button type="button" class="btn" data-close>Back</button></div></form>`.s);
+      $('#ddec-form', m.root).addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        await busy(ev.submitter, async () => {
+          await POST(`/api/driving/${btn.dataset.ddecline}/decision`, { decision: 'decline', note: $('#ddec-note', m.root).value });
+          m.close(); toast('Lesson declined'); render();
+        });
+      });
+    }
+    if (btn.dataset.dcancel && await confirmBox('Remove this lesson or drive?', { ok: 'Remove', danger: true })) {
+      await busy(btn, async () => { await POST(`/api/driving/${btn.dataset.dcancel}/cancel`); toast('Removed'); render(); });
+    }
+    if (btn.dataset.dlog) {
+      const g = all.find((x) => String(x.id) === btn.dataset.dlog);
+      if (!g) return;
+      mode('log');
+      $('#dg-lesson').value = g.id;
+      $('#dg-date').value = g.start_at.slice(0, 10);
+      $('#dg-time').value = g.start_at.slice(11, 16);
+      $('#dg-min').value = g.minutes;
+      if (g.supervisor_id) $('#dg-sup').value = g.supervisor_id;
+      if ($('#dg-learner')) { $('#dg-learner').value = g.learner_id; $('#dg-learner').disabled = true; }
+      $('#drive-forms').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    if (btn.hasAttribute('data-dcsv')) {
+      const rows = [['Learner', 'Date', 'Start', 'Minutes', 'Night minutes', 'Supervisor', 'Route', 'Skills', 'Notes', 'Signed by']]
+        .concat(data.log.slice().reverse().map((g) => [g.learner_name, g.start_at.slice(0, 10), g.start_at.slice(11, 16), g.minutes, g.night_minutes, g.supervisor_name || '', g.route || '', g.skills || '', g.notes || '', g.signed_by_name || '']));
+      const csv = rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\r\n');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+      a.download = 'driving-logbook.csv';
+      a.click();
+    }
+  });
+}
 
 async function viewTaxi() {
   $('#main').innerHTML = html`<div class="page-head">${pageTitle('car-taxi-front', "Dad's Taxi")}</div><div id="booking-body"><p class="muted">Loading…</p></div><div id="cal-sub"></div>`.s;
