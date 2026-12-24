@@ -207,7 +207,7 @@ async function pushSubscription() {
 async function enablePush() {
   if (!push.supported) {
     throw new Error(push.isIOS && !push.standalone
-      ? 'On iPhone/iPad, first add Bank of Dad to your Home Screen (Share → Add to Home Screen), then open it from there.'
+      ? 'On iPhone/iPad, first add the Wheatley App to your Home Screen (Share → Add to Home Screen), then open it from there.'
       : "This browser can't do notifications.");
   }
   const permission = await Notification.requestPermission();
@@ -255,7 +255,7 @@ function pushBanner() {
     : 'Get a ping when your claims are approved and when you get paid.';
   if (push.isIOS && !push.standalone) {
     return html`<div class="banner" id="push-banner"><span class="banner-icon">${I('bell')}</span>
-      <div class="grow"><b>Want notifications?</b> ${why}<br><span class="small">On iPhone/iPad: tap <b>Share</b> → <b>Add to Home Screen</b>, then open Bank of Dad from your Home Screen.</span></div>
+      <div class="grow"><b>Want notifications?</b> ${why}<br><span class="small">On iPhone/iPad: tap <b>Share</b> → <b>Add to Home Screen</b>, then open the Wheatley App from your Home Screen.</span></div>
       <button class="close" data-dismiss-push aria-label="Dismiss">×</button></div>`;
   }
   if (!push.supported || Notification.permission !== 'default') return '';
@@ -308,6 +308,7 @@ const ROUTES = [
   { re: /^\/shopping$/, view: viewShopping },
   { re: /^\/account$/, view: viewAccount },
   { re: /^\/trips$/, view: viewTrips, role: 'parent' },
+  { re: /^\/holidays$/, view: viewHolidays },
 ];
 
 // Renders run one at a time; a navigation during a render queues one more pass, so the
@@ -383,30 +384,39 @@ async function renderChrome(path) {
   if (inExpenses) state.lastExpense = path;
   const current = (href) => path === href || path.startsWith(`${href}/`) || (href === '/claims' && /^\/claims\/\d+\/edit$/.test(path) && parent)
     || (href === '/mine' && /^\/claims\/\d+\/edit$/.test(path) && !parent) || (href === '/claims' && path === '/new' && parent);
-  const sections = [
-    ['/home', 'house', 'Home', 0, path === '/home'],
-    [state.lastExpense || expenseTabs[0][0], 'wallet', 'Expenses', state.pendingCount, inExpenses],
-    ['/taxi', 'car-taxi-front', 'Taxi', state.pendingTaxi, path === '/taxi'],
-    ['/cabana', 'tree-palm', 'Cabana', state.pendingCabana, path === '/cabana'],
-    ['/shopping', 'shopping-cart', 'Shop', state.pendingShopping, path === '/shopping'],
-    ...(parent ? [['/family', 'users', 'Family', 0, path === '/family']] : []),
-  ];
+  const sec = sectionOf(path);
+  document.body.dataset.section = sec ? Object.keys(SECTIONS).find((k) => SECTIONS[k] === sec) : 'home';
   const badge = (n) => (n ? html`<span class="badge" aria-label="${n} waiting">${n}</span>` : '');
+  const meLink = html`<a class="me-link ${path === '/account' ? 'on' : ''}" href="#/account" title="My account, avatar and notifications">
+        <span class="name">${firstName(me.name)}</span>${raw(avatar(me.avatar, { size: 38, label: `${me.name}: my account` }))}</a>`;
   chrome.innerHTML = html`
     <header class="topbar"><div class="topbar-inner">
-      <a class="logo" href="#/home">${raw(LOGO)}<span>Bank of Dad<small>${me.family.name}</small></span></a>
+      ${sec ? html`<a class="home-btn" href="#/home" aria-label="Back to the Wheatley App home">${I('house', { size: 20 })}<span>Home</span></a>
+        <span class="section-name ${sec.tone}"><span class="section-ico">${I(sec.icon, { size: 18 })}</span>${sec.name}</span>`
+        : html`<a class="logo" href="#/home">${raw(LOGO)}<span>Wheatley App<small>${me.family.name}</small></span></a>`}
       <span class="spacer"></span>
-      <a class="me-link ${path === '/account' ? 'on' : ''}" href="#/account" title="My account, avatar and notifications">
-        <span class="name">${firstName(me.name)}</span>${raw(avatar(me.avatar, { size: 38, label: `${me.name}: my account` }))}</a>
+      ${meLink}
     </div></header>
-    ${inExpenses ? html`<nav class="tabs" aria-label="Expenses"><div class="tabs-inner">
+    ${inExpenses ? html`<nav class="tabs" aria-label="Bank of Dad"><div class="tabs-inner">
       ${expenseTabs.map(([href, ico, label, count, short]) => html`<a href="#${href}" ${raw(current(href) ? 'aria-current="page"' : '')}>
         ${I(ico, { size: 18 })}<span class="lbl">${label}</span><span class="lbl-short" aria-hidden="true">${short || label}</span>${badge(count)}</a>`)}
-    </div></nav>` : ''}
-    <nav class="bottom-nav" aria-label="Main"><div class="bottom-inner">
-      ${sections.map(([href, ico, label, count, on]) => html`<a href="#${href}" ${raw(on ? 'aria-current="page"' : '')}>
-        <span class="ico">${I(ico, { size: 22 })}${badge(count)}</span><span class="lbl">${label}</span></a>`)}
-    </div></nav>`.s;
+    </div></nav>` : ''}`.s;
+}
+
+// The sections of the Wheatley App, as the Home page shows them.
+const SECTIONS = {
+  bank: { name: 'Bank of Dad', icon: 'piggy-bank', tone: 'pink' },
+  taxi: { name: 'Dad’s Taxi', icon: 'car-taxi-front', tone: 'peach' },
+  shopping: { name: 'Mum’s Shopping List', icon: 'shopping-cart', tone: 'lilac' },
+  cabana: { name: 'The Cabana', icon: 'tree-palm', tone: 'blue' },
+  holidays: { name: 'Holidays', icon: 'plane', tone: 'mint' },
+  family: { name: 'Family & settings', icon: 'users', tone: 'lilac' },
+  account: { name: 'My account', icon: 'user-round', tone: 'pink' },
+};
+function sectionOf(path) {
+  if (/^\/(review|pay|claims|payments|insights|mine|new)(\/|$)/.test(path)) return SECTIONS.bank;
+  const key = { '/taxi': 'taxi', '/shopping': 'shopping', '/cabana': 'cabana', '/holidays': 'holidays', '/trips': 'holidays', '/family': 'family', '/account': 'account' }[path];
+  return key ? SECTIONS[key] : null;
 }
 
 async function logout() {
@@ -452,25 +462,24 @@ async function viewHome() {
   const hour = new Date().getHours();
   const hello = hour < 12 ? 'Good morning' : hour < 18 ? 'Hi' : 'Good evening';
   const owed = parent ? bal.reduce((s, b) => s + b.owed, 0) : bal?.owed || 0;
-  const tile = (href, ico, tone, value, label, sub = '') => html`<a class="tile home-tile ${tone}" href="#${href}">
-    <span class="tile-ico">${I(ico, { size: 22 })}</span>
-    <span class="tile-text"><span class="value num">${value}</span><span class="label">${label}</span>${sub ? html`<span class="sub">${sub}</span>` : ''}</span></a>`;
-  const tiles = parent ? [
-    tile('/review', 'inbox', 'pink', state.pendingCount, state.pendingCount === 1 ? 'Claim to approve' : 'Claims to approve'),
-    tile('/shopping', 'shopping-cart', 'lilac', onList, onList === 1 ? 'Item on the shopping list' : 'Items on the shopping list',
-      state.pendingShopping ? `${state.pendingShopping} waiting for ${state.me.shopping.can_decide ? 'you' : firstName(state.me.shopping.approver_name) || 'a parent'}` : ''),
-    tile('/pay', 'hand-coins', 'blue', money(owed, true), 'Owed to the kids'),
-    tile('/taxi', 'car-taxi-front', 'peach', state.pendingTaxi + state.pendingCabana, 'Booking requests',
-      state.pendingCabana ? `${state.pendingCabana} late checkout${state.pendingCabana === 1 ? '' : 's'}` : ''),
-  ] : [
-    tile('/mine', 'piggy-bank', 'pink', money(owed, true), 'Owed to you', bal?.owed_count ? `${bal.owed_count} approved, not paid yet` : ''),
-    tile('/mine', 'hourglass', 'lilac', bal?.pending_count || 0, 'Waiting for approval', bal?.pending ? money(bal.pending) : ''),
-    tile('/shopping', 'shopping-cart', 'blue', onList, onList === 1 ? 'Item on the shopping list' : 'Items on the shopping list'),
-    tile('/payments', 'banknote', 'peach', money(bal?.paid || 0, true), 'Paid back so far'),
+  const trips = await GET('/api/trips').catch(() => []);
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  const bankLine = parent
+    ? [state.pendingCount ? plural(state.pendingCount, 'claim to approve', 'claims to approve') : 'No claims waiting', owed ? `${money(owed, true)} owed to the kids` : '']
+    : [owed ? `${money(owed, true)} owed to you` : 'Nothing owed right now', bal?.pending_count ? plural(bal.pending_count, 'claim waiting', 'claims waiting') : ''];
+  const items = [
+    ['/' + (parent ? 'review' : 'mine'), SECTIONS.bank, bankLine, parent ? state.pendingCount : 0],
+    ['/taxi', SECTIONS.taxi, [state.pendingTaxi ? plural(state.pendingTaxi, 'lift request', 'lift requests') : (parent ? 'No lift requests' : 'Ask Dad for a lift')], parent ? state.pendingTaxi : 0],
+    ['/shopping', SECTIONS.shopping, [plural(onList, 'item on the list', 'items on the list'),
+      state.pendingShopping ? `${state.pendingShopping} waiting for ${state.me.shopping.can_decide ? 'you' : firstName(state.me.shopping.approver_name) || 'a parent'}` : ''], state.me.shopping.can_decide ? state.pendingShopping : 0],
+    ['/cabana', SECTIONS.cabana, [state.pendingCabana ? plural(state.pendingCabana, 'late checkout request', 'late checkout requests') : 'Book a night'], parent ? state.pendingCabana : 0],
+    ['/holidays', SECTIONS.holidays, [trips.length ? trips.map((t) => t.name).join(', ') : 'No trips yet'], 0],
+    ...(parent ? [['/family', SECTIONS.family, ['People, logins and settings'], 0]] : []),
   ];
-  const actions = parent
-    ? [['/new', 'receipt', 'Add expense'], ['/shopping', 'shopping-cart', 'Add to shopping'], ['/taxi', 'car-taxi-front', 'Book a taxi'], ['/cabana', 'tree-palm', 'Book the Cabana']]
-    : [['/new', 'receipt', 'Add expense'], ['/shopping', 'shopping-cart', 'Add to shopping'], ['/taxi', 'car-taxi-front', 'Ask for a lift'], ['/cabana', 'tree-palm', 'Book the Cabana']];
+  const sectionTiles = items.map(([href, sec, lines, count]) => html`<a class="app-tile ${sec.tone}" href="#${href}">
+      <span class="app-ico">${I(sec.icon, { size: 30 })}${count ? html`<span class="badge" aria-label="${count} waiting">${count}</span>` : ''}</span>
+      <span class="app-text"><strong>${sec.name}</strong>${lines.filter(Boolean).map((l) => html`<span>${l}</span>`)}</span>
+    </a>`);
   const others = state.people.filter((p) => p.id !== state.me.id);
   $('#main').innerHTML = html`
     <section class="hello">
@@ -478,9 +487,9 @@ async function viewHome() {
         <p class="muted">Here’s what’s happening in the ${state.me.family.name.replace(/^the\s+/i, '')} house.</p></div>
       <div class="team" aria-label="Your family">${state.people.map((p) => html`<span class="team-member" title="${p.name}">${raw(avatar(p.avatar, { size: 44 }))}<span>${firstName(p.name)}</span></span>`)}</div>
     </section>
+    <nav class="app-tiles" aria-label="Wheatley App">${sectionTiles}</nav>
     ${pushBanner()}
-    <div class="home-tiles">${tiles}</div>
-    <div class="home-grid">
+    <div class="home-grid one">
       <section class="card"><div class="row between"><h2>Recent activity</h2></div>
         ${activity.length ? html`<ul class="list activity">${activity.slice(0, 8).map((a) => {
           const who = personOf(a.actor_id);
@@ -491,9 +500,6 @@ async function viewHome() {
               <span class="meta">${ago(a.at)}</span></span>
             <span class="activity-ico">${I(ico, { size: 16 })}</span></a></li>`;
         })}</ul>` : html`<div class="empty">${emptyBlock('sparkles', others.length ? 'Nothing new in the last few weeks.' : 'Add your family on the Family page to get going.')}</div>`}
-      </section>
-      <section class="card"><h2>Quick actions</h2>
-        <div class="quick">${actions.map(([href, ico, label]) => html`<a class="quick-btn" href="#${href}"><span class="quick-ico">${I(ico, { size: 22 })}</span>${label}</a>`)}</div>
       </section>
     </div>`.s;
   wirePushBanner($('#main'));
@@ -507,7 +513,7 @@ function tripRow(t, manage) {
     <a class="trip-open" ${raw(t.has_page ? `href="${tripHref(t)}"` : 'aria-disabled="true"')}>
       <span class="trip-ico">${I('plane', { size: 22 })}</span>
       <span class="trip-text"><strong>${t.name}</strong>
-        <span class="muted small">${t.has_page ? html`${tripLink(t).replace(/^https?:\/\//, '')}${t.updated_by_name ? html`<br>Last changed by ${firstName(t.updated_by_name)} · ${ago(t.updated_at)}` : ''}` : (parent ? 'Add its planner page to open it' : 'Not ready yet')}</span></span>
+        <span class="muted small">${t.has_page ? html`${manage ? html`${tripLink(t).replace(/^https?:\/\//, '')}<br>` : ''}${t.updated_by_name ? html`Last changed by ${firstName(t.updated_by_name)} · ${ago(t.updated_at)}` : ''}` : (parent ? 'Add its planner page to open it' : 'Not ready yet')}</span></span>
       ${t.has_page ? html`<span class="trip-go" aria-hidden="true">›</span>` : ''}
     </a>
     ${manage && parent ? html`<div class="row trip-actions">
@@ -519,9 +525,20 @@ function tripRow(t, manage) {
   </li>`;
 }
 
+async function viewHolidays() {
+  const parent = state.me.role === 'parent';
+  const trips = await GET('/api/trips');
+  $('#main').innerHTML = html`<div class="page-head">${pageTitle('plane', 'Holidays')}
+      ${parent ? html`<a class="btn small" href="#/trips">${I('settings', { size: 16 })} Manage trips</a>` : ''}</div>
+    <section class="card">
+      ${trips.length ? html`<ul class="trip-list">${trips.map((t) => tripRow(t, false))}</ul>`
+        : html`<div class="empty">${emptyBlock('plane', parent ? 'No trips yet. Add one with Manage trips.' : 'No trips yet.')}</div>`}
+    </section>`.s;
+}
+
 async function viewTrips() {
   const parent = state.me.role === 'parent';
-  $('#main').innerHTML = html`<div class="page-head">${pageTitle('plane', 'Trips')}</div><div id="trips-body"><p class="muted">Loading…</p></div>`.s;
+  $('#main').innerHTML = html`<div class="page-head">${pageTitle('plane', 'Manage trips')}<a class="btn small" href="#/holidays">Back to Holidays</a></div><div id="trips-body"><p class="muted">Loading…</p></div>`.s;
   const draw = async () => {
     const trips = await GET('/api/trips');
     $('#trips-body').innerHTML = html`
@@ -537,7 +554,7 @@ async function viewTrips() {
         <p class="hint">Then add its planner page (an .html file, such as one Claude made for you).</p>
       </section>
       <section class="card"><h2>How the family opens a trip</h2>
-        <p>Each trip is its own app with its own link. Send the link to the family (<strong>Copy link</strong>). They sign in with their usual Bank of Dad username and password or PIN, and everyone sees the same plan.</p>
+        <p>Each trip is its own app with its own link. Send the link to the family (<strong>Copy link</strong>). They sign in with their usual Wheatley App username and password or PIN, and everyone sees the same plan.</p>
         <p>To give it its own icon on an iPhone, open the link in Safari and tap <strong>Share → Add to Home Screen</strong>.</p>
         <p class="hint">Parents' changes are saved for everyone. Kids can look and try things out, but their changes aren't saved.</p>
       </section>` : ''}`.s;
@@ -604,8 +621,8 @@ async function viewTrips() {
 // Auth views
 // ---------------------------------------------------------------------------
 function authShell(inner) {
-  return html`<div class="auth"><div class="logo-big"><span class="brand-logo">${raw(LOGO)}</span><h1>Bank of Dad</h1>
-    <p class="muted">Spend it. Snap it. Get it back.</p></div><div class="card">${inner}</div></div>`.s;
+  return html`<div class="auth"><div class="logo-big"><span class="brand-logo">${raw(LOGO)}</span><h1>Wheatley App</h1>
+    <p class="muted">Money, lifts, shopping, the Cabana and holidays.</p></div><div class="card">${inner}</div></div>`.s;
 }
 
 const tripNext = () => {
@@ -617,7 +634,7 @@ async function viewLogin() {
   const st = await GET('/api/status');
   if (st.needsSetup) { go('/setup'); return; }
   $('#main').innerHTML = authShell(html`
-    <h2>Log in</h2>${tripNext() ? html`<p class="muted">Use your Bank of Dad username and password or PIN to open your trip.</p>` : ''}
+    <h2>Log in</h2>${tripNext() ? html`<p class="muted">Use your Wheatley App username and password or PIN to open your trip.</p>` : ''}
     <form id="login" class="stack" novalidate>
       <div class="field"><label for="u">Username</label><input id="u" name="username" autocomplete="username" autocapitalize="none" required></div>
       <div class="field"><label for="p">Password or PIN</label><input id="p" name="password" type="password" autocomplete="current-password" required></div>
@@ -646,7 +663,7 @@ async function viewSetup() {
   const st = await GET('/api/status');
   if (!st.needsSetup) { go('/login'); return; }
   $('#main').innerHTML = authShell(html`
-    <h2>Open your Bank of Dad</h2>
+    <h2>Set up the Wheatley App</h2>
     <p class="muted small">You'll be the first parent. You can add your kids (and another parent) next.</p>
     <form id="setup" novalidate>
       <div class="field"><label for="fam">Family name</label><input id="fam" name="familyName" placeholder="The Smiths" required></div>
@@ -1365,7 +1382,7 @@ async function viewFamily() {
       <section class="card"><div class="row between"><h2>Parents</h2><button class="btn small" data-add="parent">${I('plus', { size: 16 })} Add a parent</button></div>
         <ul class="list members">${parents.map(memberRow)}</ul></section>
       <section class="card"><div class="row between"><h2 class="with-ico">${I('plane')} Trips</h2><a class="btn small" href="#/trips">Manage trips</a></div>
-        <p class="muted">Holiday planners like Europe 2027. Each one is its own app with its own link, and the family signs in with their Bank of Dad login.</p></section>
+        <p class="muted">Holiday planners like Europe 2027. Everyone opens them from Holidays on the Home page.</p></section>
       <section class="card"><h2>Settings</h2>
         <form id="fam-form"><div class="field"><label for="fam-name">Family name</label><input id="fam-name" name="name" value="${fam.name}" maxlength="80"></div>
           <div class="field"><label for="fam-cur">Home currency</label><select id="fam-cur" name="currency" ${raw(fam.has_claims ? 'disabled' : '')}>${state.currencies.map((c) => currencyOption(c, fam.currency))}</select>
@@ -2237,7 +2254,7 @@ async function drawNotificationSettings() {
   let deviceStatus;
   if (!push.supported) {
     deviceStatus = push.isIOS && !push.standalone
-      ? html`<p>To get notifications on iPhone or iPad, tap <b>Share</b> → <b>Add to Home Screen</b>, then open Bank of Dad from your Home Screen and come back here.</p>`
+      ? html`<p>To get notifications on iPhone or iPad, tap <b>Share</b> → <b>Add to Home Screen</b>, then open the Wheatley App from your Home Screen and come back here.</p>`
       : html`<p class="muted">This browser doesn't support notifications. Try Chrome, Edge, Firefox or Safari.</p>`;
   } else if (Notification.permission === 'denied') {
     deviceStatus = html`<p>Notifications are <b>blocked</b> for this site. Allow them in your browser or phone settings, then reload.</p>`;

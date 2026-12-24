@@ -782,7 +782,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     html = html
       .replace(/\blocalStorage\b/g, '__tripStorage')
       .replace(/<script(?![^>]*\bsrc=)([^>]*)>/gi, `<script nonce="${nonce}"$1>`)
-      .replace(/<head([^>]*)>/i, `<head$1>\n<script src="/trip-bridge.js?v=2" data-trip="${t.id}"></script>
+      .replace(/<head([^>]*)>/i, `<head$1>\n<script src="/trip-bridge.js?v=3" data-trip="${t.id}"></script>
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="${escHtml(t.name)}"><meta name="theme-color" content="#0d4a6b">
 <link rel="apple-touch-icon" href="/trip-icon-180.png?v=2"><link rel="icon" href="/trip-icon-192.png?v=2">

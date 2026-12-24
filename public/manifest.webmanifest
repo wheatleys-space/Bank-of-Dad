@@ -1,6 +1,6 @@
 {
-  "name": "Bank of Dad",
-  "short_name": "Bank of Dad",
+  "name": "Wheatley App",
+  "short_name": "Wheatley",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

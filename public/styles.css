@@ -705,3 +705,51 @@ img.avatar.photo { border-radius: 50%; object-fit: cover; display: inline-block;
 .trip-go { margin-left: auto; font-size: 1.6rem; color: var(--brand); }
 .trip-actions { flex-wrap: wrap; gap: .4rem; }
 .trip-actions label.btn { cursor: pointer; }
+
+/* ---------- Wheatley App: Home buttons and section headers ---------- */
+:root { --tone-mint: #e0f5ee; --tone-mint-ink: #146b52; }
+@media (prefers-color-scheme: dark) { :root { --tone-mint: #173a31; --tone-mint-ink: #8fe0c5; } }
+body, body:has(#chrome:empty) { padding-bottom: env(safe-area-inset-bottom); }
+.bottom-nav { display: none !important; }
+.home-btn { display: inline-flex; align-items: center; gap: .35rem; text-decoration: none; color: var(--brand); font-weight: 750;
+  border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: .45rem .85rem .45rem .7rem; min-height: 44px; }
+.home-btn:hover { border-color: var(--brand); }
+.section-name { display: inline-flex; align-items: center; gap: .5rem; font-weight: 800; font-size: 1.05rem; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.section-ico, .app-ico { display: grid; place-items: center; flex: none; background: var(--tone-pink); color: var(--tone-pink-ink); }
+.section-ico { width: 2rem; height: 2rem; border-radius: 10px; }
+.pink > .section-ico, .app-tile.pink .app-ico { background: var(--tone-pink); color: var(--tone-pink-ink); }
+.peach > .section-ico, .app-tile.peach .app-ico { background: var(--tone-peach); color: var(--tone-peach-ink); }
+.lilac > .section-ico, .app-tile.lilac .app-ico { background: var(--tone-lilac); color: var(--tone-lilac-ink); }
+.blue > .section-ico, .app-tile.blue .app-ico { background: var(--tone-blue); color: var(--tone-blue-ink); }
+.mint > .section-ico, .app-tile.mint .app-ico { background: var(--tone-mint); color: var(--tone-mint-ink); }
+.app-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: .8rem; margin-bottom: 1.2rem; }
+.app-tile { display: flex; align-items: center; gap: 1rem; padding: 1rem 1.1rem; min-height: 96px; text-decoration: none; color: var(--ink);
+  background: var(--surface); border: 1px solid var(--line); border-radius: 22px; box-shadow: 0 1px 2px rgba(53,35,110,.04), 0 8px 22px rgba(53,35,110,.06);
+  transition: transform .12s ease, box-shadow .12s ease; }
+.app-tile:hover { transform: translateY(-2px); box-shadow: 0 2px 4px rgba(53,35,110,.05), 0 14px 30px rgba(53,35,110,.11); }
+.app-ico { position: relative; width: 3.6rem; height: 3.6rem; border-radius: 18px; }
+.app-ico .badge { position: absolute; top: -.4rem; right: -.4rem; }
+.app-text { display: flex; flex-direction: column; gap: .1rem; min-width: 0; }
+.app-text strong { font-size: 1.1rem; }
+.app-text span { color: var(--ink-2); font-size: .88rem; overflow: hidden; text-overflow: ellipsis; }
+.home-grid.one { grid-template-columns: 1fr; }
+@media (max-width: 600px) {
+  .app-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; }
+  .app-tile { flex-direction: column; align-items: flex-start; gap: .6rem; padding: .9rem; min-height: 150px; }
+  .app-text strong { font-size: 1rem; line-height: 1.2; }
+  .app-text span { font-size: .8rem; }
+  .home-btn span { display: none; }
+  .home-btn { padding: .45rem .7rem; }
+  .section-name { font-size: .98rem; }
+}
+@media (prefers-reduced-motion: reduce) { .app-tile { transition: none; } }
+body[data-section="taxi"] .page-head > h1, body[data-section="cabana"] .page-head > h1, body[data-section="shopping"] .page-head > h1,
+body[data-section="holidays"] .page-head > h1:only-child, body[data-section="family"] .page-head > h1 { display: none; }
+body[data-section="holidays"] .page-head:has(> h1 + .btn) > h1 { visibility: hidden; }
+@media (max-width: 600px) {
+  body[data-section="home"] .hello { margin: 0 0 .9rem; }
+  body[data-section="home"] .hello h1 { font-size: 1.45rem; }
+  body[data-section="home"] .hello p { display: none; }
+  body[data-section="home"] .team .team-member > span { display: none; }
+  body[data-section="home"] .team img, body[data-section="home"] .team svg { width: 34px; height: 34px; }
+}
