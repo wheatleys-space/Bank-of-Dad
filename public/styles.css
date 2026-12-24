@@ -774,3 +774,4 @@ body[data-section="holidays"] .page-head:has(> h1 + .btn) > h1 { visibility: hid
 .drive-main .with-ico { display: inline-flex; align-items: center; gap: .3rem; }
 .drive-act { display: flex; align-items: center; gap: .4rem; flex-shrink: 0; }
 #drive-forms .segmented { margin-bottom: 1.1rem; }
+.dsoon { display: inline-flex; align-items: center; gap: .4rem; margin: .1rem 0 0; padding: .35rem .7rem; border-radius: 999px; background: var(--tone-peach); color: var(--tone-peach-ink); font-weight: 700; font-size: .9rem; }

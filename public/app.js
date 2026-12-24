@@ -488,7 +488,8 @@ async function viewHome() {
     ['/cabana', SECTIONS.cabana, [state.pendingCabana ? plural(state.pendingCabana, 'late checkout request', 'late checkout requests') : 'Book a night'], parent ? state.pendingCabana : 0],
     ['/driving', SECTIONS.driving, parent
       ? [state.pendingDriving ? `${state.pendingDriving} waiting for you` : 'Lessons and the learner logbook']
-      : [drv?.totals[0] ? `${hoursOf(drv.totals[0].minutes)} of ${hoursOf(drv.target.minutes)} logged` : 'Book a lesson'], parent ? state.pendingDriving : 0],
+      : [!drv?.totals[0] ? 'Book a lesson' : drv.totals[0].can_drive || drv.totals[0].minutes ? `${hoursOf(drv.totals[0].minutes)} of ${hoursOf(drv.target.minutes)} logged`
+        : drv.totals[0].lessons_from ? `Lessons from ${fmtLongDate(drv.totals[0].lessons_from)}` : 'Lessons from your 16th birthday'], parent ? state.pendingDriving : 0],
     ['/holidays', SECTIONS.holidays, [trips.length ? trips.map((t) => t.name).join(', ') : 'No trips yet'], 0],
     ...(parent ? [['/family', SECTIONS.family, ['People, logins and settings'], 0]] : []),
   ];
@@ -1378,6 +1379,15 @@ function drawInsights(a, from, to, parent) {
 // ---------------------------------------------------------------------------
 // Family & account
 // ---------------------------------------------------------------------------
+/** "Born 21 May 2011 · 15" */
+function ageText(dob) {
+  const t = todayISO();
+  let age = Number(t.slice(0, 4)) - Number(dob.slice(0, 4));
+  if (t.slice(5) < dob.slice(5)) age -= 1;
+  return `born ${fmtLongDate(dob)} · ${age}`;
+}
+const fmtLongDate = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+
 async function viewFamily() {
   const fam = await GET('/api/family');
   const main = $('#main');
@@ -1386,7 +1396,7 @@ async function viewFamily() {
   const memberRow = (m) => html`<li class="member ${m.active ? '' : 'inactive'}" data-id="${m.id}">
     <button type="button" class="avatar-btn" data-avatar="${m.id}" title="Change ${m.name}'s avatar">${raw(avatar(m.avatar, { size: 52, label: `${m.name}: ${avatarName(m.avatar)}` }))}<span class="pen">${I('pencil', { size: 12 })}</span></button>
     <div class="main"><span class="title">${m.name}${m.id === state.me.id ? ' (you)' : ''}</span>
-      <span class="meta">@${m.username}${m.active ? '' : ' · inactive'}</span></div>
+      <span class="meta">@${m.username}${m.birth_date ? ` · ${ageText(m.birth_date)}` : ''}${m.active ? '' : ' · inactive'}</span></div>
     <div class="row actions"><button class="btn small" data-edit="${m.id}">Edit</button>
     ${m.role === 'child' && m.active ? html`<a class="btn small" href="#/new?child=${m.id}">${I('plus', { size: 16 })} Claim</a>` : ''}</div></li>`;
   main.innerHTML = html`
@@ -1518,15 +1528,21 @@ async function drawDriving(box) {
   const data = await GET('/api/driving');
   const parents = state.people.filter((p) => p.role === 'parent');
   const learners = data.totals;
+  const drivers = learners.filter((k) => k.can_drive);
   const T = data.target;
+  const startText = (k) => (k.lessons_from ? `Lessons open on ${fmtLongDate(k.lessons_from)}, ${parent ? `${firstName(k.name)}’s` : 'your'} ${data.min_age}th birthday` : `Add ${firstName(k.name)}’s date of birth on the Family page`);
+  const daysTo = (iso) => Math.round((Date.parse(`${iso}T12:00:00`) - Date.parse(`${todayISO()}T12:00:00`)) / 864e5);
   const now = new Date();
   const nowISO = `${todayISO()}T${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   const bar = (v, max) => html`<span class="dbar"><span data-pct="${Math.min(100, Math.round((v / max) * 100))}"></span></span>`;
-  const progress = (k) => html`<div class="dprog">
+  const progress = (k) => (!k.can_drive && !k.minutes ? html`<div class="dprog">
+      <div class="dprog-head">${av(k.learner_id, 40)}<div><strong>${k.name}</strong><span class="muted small">${startText(k)}</span></div></div>
+      ${k.lessons_from ? html`<p class="dsoon">${I('calendar', { size: 16 })} ${daysTo(k.lessons_from)} days to go</p>` : html`${parent ? html`<a class="btn small" href="#/family">Family page</a>` : ''}`}
+    </div>` : html`<div class="dprog">
       <div class="dprog-head">${av(k.learner_id, 40)}<div><strong>${k.name}</strong><span class="muted small">${k.drives} drive${k.drives === 1 ? '' : 's'} signed${k.waiting_minutes ? ` · ${hoursOf(k.waiting_minutes)} waiting to be signed` : ''}</span></div></div>
       <div class="dprog-row"><span>${I('car', { size: 16 })} Total</span>${bar(k.minutes, T.minutes)}<b class="num">${hoursOf(k.minutes)} <span class="muted">/ ${hoursOf(T.minutes)}</span></b></div>
       <div class="dprog-row"><span>${I('moon-star', { size: 16 })} Night</span>${bar(k.night_minutes, T.night_minutes)}<b class="num">${hoursOf(k.night_minutes)} <span class="muted">/ ${hoursOf(T.night_minutes)}</span></b></div>
-    </div>`;
+    </div>`);
   const who = (g) => (parent ? html`${firstName(g.learner_name)} · ` : '');
   const withWho = (g) => (g.supervisor_name ? `with ${firstName(g.supervisor_name)}` : 'with Mum or Dad');
   const lessonRow = (g) => {
@@ -1566,13 +1582,13 @@ async function drawDriving(box) {
     <section class="card trips-card"><div class="trips-head"><h2>Coming up</h2></div>
       ${data.upcoming.length ? html`<ul class="trips">${data.upcoming.map(lessonRow)}</ul>` : html`<p class="muted small trips-empty">No lessons booked.</p>`}
     </section>
-    ${learners.length ? html`<section class="card" id="drive-forms">
+    ${drivers.length ? html`<section class="card" id="drive-forms">
       <div class="segmented" role="group" aria-label="What to do">
         <button type="button" data-dmode="book" aria-pressed="true">${I('calendar', { size: 18 })} Book a lesson</button>
         <button type="button" data-dmode="log" aria-pressed="false">${I('pencil', { size: 18 })} Log a drive</button>
       </div>
       <form id="dbook" novalidate>
-        ${parent ? pick('dl-learner', 'Learner', learners.map((k) => ({ id: k.learner_id, name: k.name })), learners[0].learner_id) : ''}
+        ${parent ? pick('dl-learner', 'Learner', drivers.map((k) => ({ id: k.learner_id, name: k.name })), drivers[0].learner_id) : ''}
         ${pick('db-sup', 'With', parents, parent ? state.me.id : '', { either: !parent })}
         <div class="inline-fields">
           <div class="field"><label for="db-date">Day</label><input id="db-date" type="date" min="${todayISO()}" value="${addDays(todayISO(), 1)}" required></div>
@@ -1585,7 +1601,7 @@ async function drawDriving(box) {
       </form>
       <form id="dlogf" class="hidden" novalidate>
         <input type="hidden" id="dg-lesson">
-        ${parent ? pick('dg-learner', 'Learner', learners.map((k) => ({ id: k.learner_id, name: k.name })), learners[0].learner_id) : ''}
+        ${parent ? pick('dg-learner', 'Learner', drivers.map((k) => ({ id: k.learner_id, name: k.name })), drivers[0].learner_id) : ''}
         ${pick('dg-sup', 'Supervised by', parents, parent ? state.me.id : parents[0]?.id)}
         <div class="inline-fields">
           <div class="field"><label for="dg-date">Day</label><input id="dg-date" type="date" max="${todayISO()}" value="${todayISO()}" required></div>
@@ -1604,7 +1620,7 @@ async function drawDriving(box) {
         <button class="btn primary">${parent ? 'Add to the logbook' : 'Log it and ask for a signature'}</button>
         ${parent ? '' : html`<p class="hint">Your drive counts once the parent who supervised signs it.</p>`}
       </form>
-    </section>` : ''}
+    </section>` : learners.length ? html`<section class="card"><p class="muted">${parent ? 'Nobody is old enough for driving lessons yet. Lessons open on each child’s 16th birthday.' : 'Booking opens on your 16th birthday.'}</p></section>` : ''}
     <section class="card"><div class="row between"><h2>Logbook</h2>${data.log.length ? html`<button class="btn small" data-dcsv>${I('download', { size: 15 })} Download</button>` : ''}</div>
       ${data.log.length ? html`<ul class="drive-list">${data.log.map((g) => driveRow(g))}</ul>` : html`<p class="muted small">Signed drives show here.</p>`}
     </section>`.s;
@@ -2389,6 +2405,7 @@ function memberForm(m) {
       <div class="field"><label for="m-pw">${isNew ? (kid ? 'PIN or password' : 'Password') : 'New password'}</label>
         <input id="m-pw" name="password" type="text" autocomplete="off" ${raw(kid ? 'inputmode="numeric"' : '')} placeholder="${isNew ? '' : 'Leave blank to keep the current one'}">
         <div class="hint">${kid ? 'At least 4 characters — a 4-digit PIN is fine.' : 'At least 8 characters.'}</div></div>
+      ${kid ? html`<div class="field"><label for="m-dob">Date of birth</label><input id="m-dob" name="birth_date" type="date" max="${todayISO()}" value="${m.birth_date || ''}"><div class="hint">Used for the Driving School: lessons open on their 16th birthday.</div></div>` : ''}
       ${!isNew && m.id !== state.me.id ? html`<div class="field"><label class="row"><input type="checkbox" name="active" ${raw(m.active ? 'checked' : '')}> Active (can log in)</label></div>` : ''}
       <p class="error-text" id="m-err"></p>
       <button class="btn primary">${isNew ? 'Add' : 'Save'}</button>
@@ -2398,6 +2415,7 @@ function memberForm(m) {
     e.preventDefault();
     const f = new FormData(e.target);
     const body = { name: f.get('name'), username: f.get('username') };
+    if (kid) body.birth_date = f.get('birth_date') || null;
     const chosen = $('.avatar-choices [aria-pressed="true"]', modalRef.root)?.dataset.pick;
     if (!isNew && m.id !== state.me.id) body.active = f.get('active') === 'on';
     await busy(e.submitter, async () => {

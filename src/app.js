@@ -438,9 +438,25 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
   });
 
   // ---------- family & members (parents) ----------
+  /** A date of birth as YYYY-MM-DD, or null to clear it. */
+  const birthDate = (v) => {
+    if (v === undefined) return undefined;
+    if (v === null || v === '') return null;
+    const s = String(v);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(Date.parse(`${s}T00:00:00Z`)) || new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) !== s) throw bad('Date of birth must be a real date');
+    if (s < '1900-01-01' || s > new Date(now()).toISOString().slice(0, 10)) throw bad('Date of birth must be in the past');
+    return s;
+  };
+  /** The day someone turns `years`. A 29 February birthday counts from 1 March in other years. */
+  const birthdayAt = (dob, years) => {
+    const y = Number(dob.slice(0, 4)) + years;
+    const md = dob.slice(5);
+    const leap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+    return md === '02-29' && !leap ? `${y}-03-01` : `${y}-${md}`;
+  };
   app.get('/api/family', requireUser, async (c) => {
     const me = c.get('user');
-    const members = await all(`SELECT id, role, name, username, active, avatar, created_at FROM users
+    const members = await all(`SELECT id, role, name, username, active, avatar, birth_date, created_at FROM users
       WHERE family_id = ? ${me.role === 'child' ? "AND role = 'parent' AND active = 1" : ''}
       ORDER BY role DESC, name`, me.family_id);
     const f = await one('SELECT reminder_frequency, reminder_hour, reminder_weekday FROM families WHERE id = ?', me.family_id);
@@ -500,10 +516,11 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     const name = str(b.name, 'Name', { max: 60 });
     const user = username(b.username);
     const hash = await credential(b.password);
+    const dob = birthDate(b.birth_date) ?? null;
     if (await one('SELECT 1 AS x FROM users WHERE username = ?', user)) throw new HttpError(409, 'That username is taken');
-    const r = await run('INSERT INTO users (family_id, role, name, username, password_hash) VALUES (?, ?, ?, ?, ?)',
-      me.family_id, role, name, user, hash);
-    return c.json({ id: r.meta.last_row_id, role, name, username: user, active: true }, 201);
+    const r = await run('INSERT INTO users (family_id, role, name, username, password_hash, birth_date) VALUES (?, ?, ?, ?, ?, ?)',
+      me.family_id, role, name, user, hash, dob);
+    return c.json({ id: r.meta.last_row_id, role, name, username: user, active: true, birth_date: dob }, 201);
   });
 
   app.patch('/api/members/:id', requireParent, async (c) => {
@@ -527,10 +544,11 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     }
     const hash = b.password ? await credential(b.password) : m.password_hash;
     const av = b.avatar !== undefined ? await avatarKey(b.avatar, me.family_id) : m.avatar;
-    const stmts = [q('UPDATE users SET name = ?, username = ?, active = ?, password_hash = ?, avatar = ? WHERE id = ?', name, user, active, hash, av, m.id)];
+    const dob = b.birth_date !== undefined ? birthDate(b.birth_date) : m.birth_date;
+    const stmts = [q('UPDATE users SET name = ?, username = ?, active = ?, password_hash = ?, avatar = ?, birth_date = ? WHERE id = ?', name, user, active, hash, av, dob, m.id)];
     if (b.password || !active) stmts.push(q('DELETE FROM sessions WHERE user_id = ? AND token != ?', m.id, c.get('token') || ''));
     await db.batch(stmts);
-    return c.json({ id: m.id, role: m.role, name, username: user, active: !!active });
+    return c.json({ id: m.id, role: m.role, name, username: user, active: !!active, birth_date: dob ?? null });
   });
 
   // ---------- expenses ----------
@@ -1095,6 +1113,14 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
   // Mum & Dad's Driving School: learners ask for lessons, log their drives, and the supervising parent signs them off.
   // NSW learners need 120 logbook hours, 20 of them at night.
   const DRIVING_TARGET = { minutes: 120 * 60, night_minutes: 20 * 60 };
+  // Learners can drive from their 16th birthday.
+  const DRIVING_AGE = 16;
+  async function checkDrivingAge(familyId, learnerId, onDay) {
+    const l = await one('SELECT name, birth_date FROM users WHERE id = ? AND family_id = ?', learnerId, familyId);
+    if (!l?.birth_date) throw bad(`Add ${l?.name || 'the learner'}’s date of birth on the Family page first`);
+    const from = birthdayAt(l.birth_date, DRIVING_AGE);
+    if (onDay < from) throw bad(`${l.name} can drive from ${DRIVING_AGE} (${dayName(from)} ${from.slice(0, 4)})`);
+  }
   const drivingSelect = `SELECT g.*, l.name AS learner_name, s.name AS supervisor_name, d.name AS decided_by_name, v.name AS signed_by_name
     FROM driving_lessons g JOIN users l ON l.id = g.learner_id LEFT JOIN users s ON s.id = g.supervisor_id
     LEFT JOIN users d ON d.id = g.decided_by LEFT JOIN users v ON v.id = g.signed_by`;
@@ -1134,7 +1160,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
       all(`${drivingSelect} WHERE g.family_id = ?${mine} AND g.status IN ('requested','booked') AND g.start_at >= ? ORDER BY g.start_at LIMIT 100`, ...args, day),
       all(`${drivingSelect} WHERE g.family_id = ?${mine} AND (g.status = 'logged' OR (g.status = 'booked' AND g.start_at < ?)) ORDER BY g.start_at LIMIT 100`, ...args, day),
       all(`${drivingSelect} WHERE g.family_id = ?${mine} AND g.status = 'signed' ORDER BY g.start_at DESC LIMIT 300`, ...args),
-      all(`SELECT u.id AS learner_id, u.name, COALESCE(SUM(CASE WHEN g.status = 'signed' THEN g.minutes END), 0) AS minutes,
+      all(`SELECT u.id AS learner_id, u.name, u.birth_date, COALESCE(SUM(CASE WHEN g.status = 'signed' THEN g.minutes END), 0) AS minutes,
           COALESCE(SUM(CASE WHEN g.status = 'signed' THEN g.night_minutes END), 0) AS night_minutes,
           COALESCE(SUM(CASE WHEN g.status = 'logged' THEN g.minutes END), 0) AS waiting_minutes,
           COUNT(CASE WHEN g.status = 'signed' THEN 1 END) AS drives
@@ -1142,7 +1168,12 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
         WHERE u.family_id = ? AND u.role = 'child' AND u.active = 1${me.role === 'child' ? ' AND u.id = ?' : ''}
         GROUP BY u.id ORDER BY u.name`, ...args),
     ]);
-    return c.json({ target: DRIVING_TARGET, upcoming: upcoming.map(shapeDrive), to_sign: toSign.map(shapeDrive), log: log.map(shapeDrive), totals });
+    // When each learner can start: from their 16th birthday (unknown without a date of birth).
+    const learners = totals.map(({ birth_date: dob, ...k }) => {
+      const from = dob ? birthdayAt(dob, DRIVING_AGE) : null;
+      return { ...k, has_birth_date: !!dob, lessons_from: from, can_drive: !!from && from <= day };
+    });
+    return c.json({ target: DRIVING_TARGET, min_age: DRIVING_AGE, upcoming: upcoming.map(shapeDrive), to_sign: toSign.map(shapeDrive), log: log.map(shapeDrive), totals: learners });
   });
 
   // Ask for (or, as a parent, book) a lesson.
@@ -1152,6 +1183,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     const learner = me.role === 'child' ? { id: me.id, name: me.name } : await getChild(me.family_id, b.learner_id);
     const start = localDateTime(b.start_at, 'Lesson time');
     if (start < nowLocal(me)) throw bad('That time has already passed');
+    await checkDrivingAge(me.family_id, learner.id, start.slice(0, 10));
     const minutes = mins(b.minutes ?? 60, 'Lesson length', { min: 15 });
     const byParent = me.role === 'parent';
     const sup = await familyParent(me, b.supervisor_id ?? (byParent ? me.id : null));
@@ -1203,6 +1235,7 @@ export function createApp({ db, receipts, env = {}, fxFetcher, pushSender: sendO
     const learner = lesson ? { id: lesson.learner_id } : me.role === 'child' ? { id: me.id } : await getChild(me.family_id, b.learner_id);
     const start = localDateTime(b.start_at, 'Drive time');
     if (start > nowLocal(me)) throw bad('You can only log a drive once it has happened');
+    await checkDrivingAge(me.family_id, learner.id, start.slice(0, 10));
     const minutes = mins(b.minutes, 'Drive length', { min: 1 });
     const night = mins(b.night_minutes ?? 0, 'Night driving');
     if (night > minutes) throw bad('Night driving can’t be longer than the whole drive');
